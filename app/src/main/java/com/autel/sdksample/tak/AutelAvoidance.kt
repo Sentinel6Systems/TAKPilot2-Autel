@@ -124,13 +124,14 @@ object AutelAvoidance {
             // callback fires ~2Hz forever on this firmware and cannot be de-registered, so calling
             // it created a second permanent stream of the same three booleans the listener above
             // already delivers — and, when productConnected re-fired, those streams accumulated
-            // into a fly-controller flood that once ended in a wall strike. The standing
+            // into a fly-controller flood that starves the flight control link. The standing
             // setVisualSettingInfoListener is the single source: it populates the cache within
             // about half a second of connect, which is soon enough for the Enter Flight card.
             fc.setAvoidanceRadarInfoListener(object : CallbackWithOneParam<AvoidanceRadarInfo> {
                 override fun onSuccess(info: AvoidanceRadarInfo?) {
                     info ?: return
                     radar = info
+                    noteBottom(info)
                     SensorTrace.onRadar(info)
                     logRadarSample(info)
                 }
@@ -142,9 +143,36 @@ object AutelAvoidance {
         }.onFailure { AppLog.w(TAG, "avoidance listener install failed: ${it.message}") }
     }
 
+    // The radar sends one face in each push, thus [radar] holds the bottom face only some of
+    // the time. The flight log reads the bottom face from here (`sonar_altitude`).
+    @Volatile private var bottomMin = Float.NaN
+    @Volatile private var bottomAtMs = 0L
+
+    /** Keeps the smallest real distance of the bottom face. Field stores only. */
+    private fun noteBottom(info: AvoidanceRadarInfo) {
+        val face = runCatching { info.bottom }.getOrNull() ?: return
+        if (face.all { it == 0f }) return       // the bottom face is not in this push
+        bottomMin = face.filter { it > 0f && it < CLEAR_SENTINEL }.minOrNull() ?: Float.NaN
+        bottomAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * The smallest bottom radar distance, in the radar's unit, or null when the radar sees
+     * nothing below or its last bottom push is older than [BOTTOM_FRESH_MS]. Reads fields only.
+     */
+    fun bottomRadarNow(): Float? {
+        val v = bottomMin
+        if (v.isNaN() || bottomAtMs == 0L) return null
+        if (android.os.SystemClock.elapsedRealtime() - bottomAtMs > BOTTOM_FRESH_MS) return null
+        return v
+    }
+
+    private const val BOTTOM_FRESH_MS = 2_000L
+
     fun onProductDisconnected() {
         systemEnabled = null; avoidDuringRth = null; landingProtect = null
         radar = null
+        bottomMin = Float.NaN; bottomAtMs = 0L
         latestVisualSetting = null
         lastRadarLogMs = 0L
         appliedForThisConnect = false
@@ -255,8 +283,8 @@ object AutelAvoidance {
      * on the controller side, an audible acknowledgement — the same mistake that produced a burst
      * of beeps when the control-rate push went unguarded.
      *
-     * WHY THE VERIFY CHAIN: on one flight a LANDING_PROTECT write timed out, the result
-     * was ignored, and the aircraft flew the whole flight unprotected while the app showed the
+     * WHY THE VERIFY CHAIN: a LANDING_PROTECT write can time out; if the result is
+     * ignored, the aircraft flies unprotected while the app shows the
      * Pre-Flight selection. The ack cannot be trusted, so each write pass is
      * followed by a read of the standing listener's cache; only mismatched switches are written
      * again, at most [ENFORCE_MAX_ATTEMPTS] passes. If a switch still does not match, the amber
@@ -278,13 +306,13 @@ object AutelAvoidance {
             // switch in the air is correct — but returning without a word means an aircraft that
             // came back from a link loss with avoidance RESET would fly the rest of the mission
             // unprotected while Pre-Flight still showed the pilot's selection. That is the shape
-            // of the incident this whole verify chain was built for, reached through
+            // of the failure this whole verify chain was built for, reached through
             // a different door: not a failed write ignored, but a skipped write unmentioned.
             //
-            // It is not hypothetical. A 44-second link loss once came back with
-            // "avoidance system ENABLED (rth-avoid=true landing-protect=false)" against a
-            // Pre-Flight selection of true. That aircraft happened to be on the ground, so
-            // enforcement ran and fixed it. At altitude it would have been skipped in silence.
+            // It is not hypothetical: after a link loss the aircraft can come back with a
+            // switch (for example landing protection) off against a Pre-Flight selection of
+            // on. On the ground, enforcement runs and fixes it. At altitude it would be
+            // skipped in silence.
             //
             // ⚠ NO WRITE HERE, AND THERE MUST NEVER BE ONE. This only compares and tells. The
             // desired set is recorded so the standing listener can keep re-checking it, which is
@@ -313,8 +341,8 @@ object AutelAvoidance {
             return
         }
         // Read the aircraft's live state from the cache the standing listener maintains — NOT by
-        // firing our own getVisualSettingInfo, which is a permanent 2Hz subscription (that was
-        // the wall-strike bug). This runs ~4.5s after connect, by which time the listener has
+        // firing our own getVisualSettingInfo, which is a permanent 2Hz subscription (the
+        // subscription rule: such streams accumulate into a fly-controller flood). This runs ~4.5s after connect, by which time the listener has
         // populated the cache many times over. If it is still null, the visual-setting feed is
         // dead, enforcement is impossible anyway, and we do NOT write blind — leave
         // appliedForThisConnect false so a later call can still try.
@@ -335,7 +363,7 @@ object AutelAvoidance {
 
     /**
      * One verify-and-write pass. Reads the standing listener's cache (never a get call —
-     * the wall-strike rule), decides through [AvoidanceEnforcement.decide], writes only the
+     * the subscription rule), decides through [AvoidanceEnforcement.decide], writes only the
      * mismatched switches, and schedules the next pass. Terminates in at most
      * [ENFORCE_MAX_ATTEMPTS] write passes plus one final verify.
      */

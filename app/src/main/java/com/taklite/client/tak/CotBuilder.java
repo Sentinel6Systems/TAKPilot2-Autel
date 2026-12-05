@@ -25,7 +25,7 @@ public class CotBuilder {
     private static final long STALE_DURATION_MS = 300000; // 5 minutes — matches ATAK default
 
     // Drone (air) track: friendly-Air-Military-rotorcraftH-unmanned(Q). ATAK/taklite CotParser
-    // detects the air domain ("-A-") as a drone. 60 seconds (chosen from flight experience):
+    // detects the air domain ("-A-") as a drone. 60 seconds (settled on from flight experience):
     // long enough that a momentary GPS-lock loss does not blink the aircraft off TAK (15s did
     // — it staled out almost as fast as the telemetry hiccup itself), short enough that a
     // landed or disconnected aircraft leaves the picture inside a minute. 2 minutes kept a
@@ -35,26 +35,33 @@ public class CotBuilder {
 
     // Pilot-dropped 2525 markers — see the note in buildMarker().
     //
-    // 72 HOURS. This is how long a dropped marker survives on OTHER
+    // 72 HOURS (design decision). This is how long a dropped marker survives on OTHER
     // people's screens before their client drops it, so it is an operational choice rather than
-    // a technical one: it has to outlast a multi-day callout without leaving last week's markers
-    // cluttering the picture. Raised from 14 hours, which did not survive an overnight.
+    // a technical one: it has to outlast a multi-day operation without leaving last week's markers
+    // cluttering the picture. Raised from 14 hours, which was too short.
     //
     // Re-sending a marker refreshes its stale time on every client that receives it, so a pin
     // that is still wanted can be kept alive indefinitely from the markers list.
     private static final long MARKER_STALE_DURATION_MS = 72 * 60 * 60 * 1000L; // 72 hours
 
+    /**
+     * How long a placed marker stays on a receiver after it was sent, in milliseconds. An
+     * application removes its own dropped markers from its own map after the same time, so
+     * that the pilot and the team see the same markers (design decision).
+     */
+    public static long markerStaleDurationMs() { return MARKER_STALE_DURATION_MS; }
+
     // Sensor point of interest — the ground point the drone camera is looking at.
     //
     // ⚠ THE STALE TIME IS THE ONLY THING THIS APPLICATION DOES TO MAKE THE SPI GO AWAY, AND
     // THAT IS A DESIGN DECISION. A `t-x-d-d` delete, sent when the camera
-    // stopped having a look-point, was BUILT and then REMOVED: the controller
+    // stopped having a look-point, was tried and removed: the controller
     // does not tell the server to delete anything, and how long a point survives after it
     // stops being refreshed is the receiving client's retention policy, not the aircraft's.
     // An aircraft that reaches into every EUD on the net and removes a map item is a much
     // larger hammer than the problem, and it is not ours to swing.
     //
-    // What this class therefore gives a receiver is exactly two things, and both are pinned by
+    // What this class therefore owes a receiver is exactly two things, and both are pinned by
     // SensorPointRetentionTest: a SHORT stale window, and NOTHING that asks for the point to
     // be kept. There is no <archived/> here and there must never be one — see
     // CotParser.isPersistentType, which is this application's own reader of that same flag.
@@ -66,15 +73,14 @@ public class CotBuilder {
     /**
      * AIRFRAME IDENTITY BROADCAST IN EVERY DRONE CoT.
      *
-     * These once carried another vendor's airframe values, inherited from the code this class
-     * was ported from and never changed. The effect was not cosmetic: an Autel EVO II was
-     * telling every client on the channel it was a different aircraft, so any teammate or log
-     * reading the airframe type got the wrong aircraft and the wrong camera.
+     * A wrong value here is not cosmetic: a constant left over from another airframe tells
+     * every client on the channel it is a different aircraft, so any teammate or log reading
+     * the airframe type gets the wrong aircraft and the wrong camera.
      *
      * <p>Named constants rather than literals at the three append sites, for two reasons: they
      * are one identity expressed in three attributes and must move together, and this class is
-     * otherwise app-agnostic (see the takvPlatform note below). Anything app-specific in here
-     * should be obvious rather than buried in a StringBuilder.
+     * otherwise airframe-agnostic (see the takvPlatform note below). Anything app-specific in
+     * here should be obvious rather than buried in a StringBuilder.
      *
      * <p>⚠ These strings go to OTHER PEOPLE'S CLIENTS, which may match on them to decide how to
      * draw the aircraft. If the drone stops rendering correctly in a TAK client after this
@@ -105,14 +111,13 @@ public class CotBuilder {
     /**
      * @param takvPlatform the client-identity string that becomes {@code <takv platform="...">}
      *   — what a TAK server's "Connected Users" panel shows as the client type. Pass whatever
-     *   the calling app actually is; this class stays app-agnostic on purpose (another app
-     *   built on it must not be labeled as this one).
+     *   the calling app actually is; this class carries no app name of its own on purpose.
      * @param takvDevice   the {@code device} attribute — real hardware identity (and whatever
      *   else the caller wants folded in, e.g. the current callsign) helps a teammate tell two
      *   otherwise-identical installs apart in the server's connected-users list.
      * @param takvOs       the {@code os} attribute.
      * @param takvVersion  the {@code version} attribute — the caller's real app version, not a
-     *   string owned by this shared class (which has no version of its own to report).
+     *   string owned by this class (which has no version of its own to report).
      */
     /** Back-compat overload: no video advertised, accuracy not known. */
     public static String buildPLI(String uid, String callsign, String team, String role,
@@ -127,7 +132,7 @@ public class CotBuilder {
     /**
      * @param videoUrl RTSP url to advertise on THIS marker, or null to omit.
      *
-     * The video rides on the OPERATOR marker, not the aircraft (design decision). The stream
+     * The video rides on the PILOT marker, not the aircraft (design decision). The stream
      * is a screen capture of the controller, and it keeps running when the aircraft is down — but
      * the drone PLI stops the moment there is no GPS fix, so a video advertised there became
      * unreachable in exactly the case the screen-capture design exists to cover.
@@ -174,8 +179,8 @@ public class CotBuilder {
      * @param positionKnown true for a real fix. False makes the "position not known" form — see
      *   {@link #buildPLINoFix}; the lat/lon/alt/ce/bearing/speed arguments are then ignored.
      * @param ce circular error of the fix in metres, or 0 (or less) when the caller does not know
-     *   it. An unknown accuracy goes out as {@link #UNKNOWN}. An earlier version sent
-     *   {@link #UNKNOWN} whatever the receiver reported, thus the field told a teammate nothing.
+     *   it. An unknown accuracy goes out as {@link #UNKNOWN}. Pass the receiver's real figure
+     *   when there is one: a PLI that always sends {@link #UNKNOWN} tells a teammate nothing.
      */
     public static String buildPLI(String uid, String callsign, String team, String role,
                                    boolean positionKnown,
@@ -236,7 +241,7 @@ public class CotBuilder {
 
     /**
      * Build a CoT position report for the AIRCRAFT (drone) as a distinct air track.
-     * This is separate from the operator's PLI: it has its own uid, an air-domain type,
+     * This is separate from the pilot's PLI: it has its own uid, an air-domain type,
      * and a sensor/__video detail block so TAK clients can recognize the drone and its feed.
      *
      * @param uid       stable per-drone uid (e.g. "TAKPilot2-DRONE-<serial>")
@@ -366,7 +371,7 @@ public class CotBuilder {
     /**
      * {@link #buildSensorPoint} with the point's height above the ELLIPSOID, or NaN when it is
      * not known. The SPI used to go out as hae="0" labelled altsrc="DTED0" — a fabricated
-     * height presented as terrain data, ~190 m low at the test site. Unknown now says so,
+     * height presented as terrain data, low by the whole ground elevation. Unknown now says so,
      * and a receiver puts the point on its own terrain.
      */
     public static String buildSensorPoint(String uid, String droneUid, String callsign,
@@ -633,7 +638,7 @@ public class CotBuilder {
      * self-consistent — our own {@link CotParser} reads exactly those two attributes — but no
      * client can build a player from it, so the marker arrived on ATAK/CloudTAK/TAKAware with no
      * play control and the stream never reached the video manager. Confirmed in flight: the
-     * url WAS on the wire (246 of 702 operator PLIs carried it) and still nothing offered to
+     * url WAS on the wire (about a third of the pilot PLIs carried it) and still nothing offered to
      * play it.
      *
      * <p>The shape below is the one CloudTAK's CoT library (dfpc-coe/node-CoT) requires: a nested
@@ -642,7 +647,7 @@ public class CotBuilder {
      * finds them missing falls back to values we did not choose.
      *
      * <p>The video uid is derived from the URL, so it is stable across restarts and IDENTICAL on
-     * the aircraft and the operator marker. That is deliberate: it is one stream, and two markers
+     * the aircraft and the pilot marker. That is deliberate: it is one stream, and two markers
      * advertising it under one uid give a client one video entry referenced twice, not two
      * competing entries for the same feed. ⚠ A per-launch token in the path is NOT part of the
      * uid — see {@link #videoUidFor}.
@@ -671,7 +676,7 @@ public class CotBuilder {
             if (u.getPath() != null) path = u.getPath();
             // ⚠ SRT PUTS THE WHOLE QUERY STRING IN `path`, LEADING "?" INCLUDED. This is the
             // one fact that makes a CoT-advertised SRT feed playable, and it is not a guess:
-            // it was recorded against a live server and real clients.
+            // it was established against a live server and real clients.
             //
             // ATAK does NOT read `url` for SRT. It rebuilds the connection from this
             // ConnectionEntry, and its parser matches on the literal "?streamid=" text. Given
@@ -720,14 +725,14 @@ public class CotBuilder {
      * <p>Must not be random: a fresh uid on every position report (one every 2 seconds) would
      * have a client either create a new video entry each time or churn the existing one.
      *
-     * <p>⚠ <b>A per-launch token in the path is stripped before the hash.</b> A TAKPilot2
-     * application can put a random token in the stream path, so that only a client holding the
-     * current CoT can open the feed: {@code <id>-<8 lowercase hex>-Low}. The token changes at
-     * every application launch. If it reached the uid, a client would accumulate a new video
-     * alias per flight. The uid is therefore computed from the url WITHOUT that segment, which
-     * also makes it identical to the uid of the same feed with no token at all. The rule is
-     * pinned in {@code CotBuilderTest}. The
-     * {@code url} and {@code path} attributes keep the token — they are what a client plays.
+     * <p>⚠ <b>A per-launch token in the path is stripped before the hash.</b> The application
+     * can put a random token in the stream path, so that only a client holding the current CoT
+     * can open the feed: {@code <id>-<8 lowercase hex>-Low}. The token changes at every
+     * application launch. If it reached the uid, a client would accumulate a new video alias
+     * per flight. The uid is therefore computed from the url WITHOUT that segment, which also
+     * makes it identical to the uid of the same feed with no token at all. The rule is pinned
+     * in {@code CotBuilderTest}. The {@code url} and {@code path} attributes keep the token —
+     * they are what a client plays.
      */
     static String videoUidFor(String videoUrl) {
         return UUID.nameUUIDFromBytes(

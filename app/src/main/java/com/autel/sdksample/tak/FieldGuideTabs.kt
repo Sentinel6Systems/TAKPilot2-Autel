@@ -22,6 +22,7 @@ enum class GuideTab(val label: String, val group: String?) {
     TAK("TAK", SETUP),
     VIDEO("Video", SETUP),
     MAP_DATA("Map Data", SETUP),
+    AIRDATA("AirData", SETUP),
     APPLICATION_MODE("Application Mode", SETUP),
 
     FLIGHT_SCREEN("Flight Screen", FLIGHT),

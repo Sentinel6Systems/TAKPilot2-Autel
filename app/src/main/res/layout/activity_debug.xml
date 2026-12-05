@@ -107,7 +107,7 @@
 
                  It is on a screen at all, rather than a constant, because 500 ms is a starting
                  point from ONE ground test. Field experience must be actionable without
-                 pushing a build to aircraft that are flying. -->
+                 a new build. -->
             <TextView
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:paddingTop="16dp"
@@ -148,7 +148,7 @@
             <!-- No RF power probe here: the region is an Autel limit, so neither a probe nor a
                  connect-time write is offered. -->
             <!-- No "Export Log" button: every log is already written to
-                 Downloads/TAKPilot2 Logs as it is produced, so the button would offer a second
+                 Downloads/TAKPilot2/debugLog as it is produced, so the button would offer a second
                  route to a file the pilot already has. -->
             <Button
             style="@style/TakButton.Neutral"
@@ -175,7 +175,7 @@
         <TextView
             style="@style/homeCardSub"
             android:layout_marginTop="4dp"
-            android:text="Also archived to Downloads/TAKPilot2 Logs" />
+            android:text="Also archived to Downloads/TAKPilot2/debugLog" />
 
     </LinearLayout>
     </ScrollView>

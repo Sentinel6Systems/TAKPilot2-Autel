@@ -26,7 +26,7 @@ import java.util.UUID
  * Reuses taklite's TakCertEnroller (cert enrollment over HTTPS) and TakManager
  * (TLS CoT client). On success it starts a DroneTakBridge that streams the aircraft's
  * position to the server as an air track. This is the fast path to verify
- * aircraft -> CoT -> TAK end-to-end; the full QR enrollment wizard comes later.
+ * aircraft -> CoT -> TAK end-to-end.
  */
 class TakConnectActivity : AppCompatActivity() {
 
@@ -37,6 +37,7 @@ class TakConnectActivity : AppCompatActivity() {
         // The TAK listeners belong to TakServerPanel, which attaches them in bind(). They hold
         // this Activity and TakManager outlives it, so the panel removes them here.
         if (::takPanel.isInitialized) takPanel.release()
+        if (::airDataPanel.isInitialized) airDataPanel.release()
         // The map download's callback: only our own, because a rebuilt screen sets its own
         // before this old one is destroyed.
         if (CustomMapTiles.onChanged === mapDownloadCb) CustomMapTiles.onChanged = null
@@ -102,6 +103,8 @@ class TakConnectActivity : AppCompatActivity() {
             // the new value: a card that keeps the old text writes it back at its next edit.
             onVideoIdsChanged = { videoPanel.reload() },
         ).also { it.bind() }
+        // The AirData group.
+        airDataPanel = AirDataPanel(this, motorsOn = { TakBridgeHolder.motorsOn() }).also { it.bind() }
 
         setupAppModeSection(prefs)
         setupRail()
@@ -113,7 +116,7 @@ class TakConnectActivity : AppCompatActivity() {
     }
 
     /**
-     * Video server config. Mirrors the blueprint: NO Start/Stop here — the flight screen's LIVE
+     * Video server config. By design: NO Start/Stop here — the flight screen's LIVE
      * pill owns starting and stopping the stream; this screen only edits and SAVES the config.
      *
      * Persisting on every change matters more than it looks: the LIVE pill reads prefs, not this
@@ -219,6 +222,7 @@ class TakConnectActivity : AppCompatActivity() {
     /** The two configuration panels that were their own screens. See onCreate. */
     private lateinit var videoPanel: VideoServersPanel
     private lateinit var takPanel: TakServerPanel
+    private lateinit var airDataPanel: AirDataPanel
 
     /**
      * The summaries are painted again on every resume: the flight screen and the mode change
@@ -226,6 +230,7 @@ class TakConnectActivity : AppCompatActivity() {
      */
     override fun onResume() {
         super.onResume()
+        if (::airDataPanel.isInitialized) airDataPanel.resume()
         val p = getSharedPreferences("takpilot2_tak", MODE_PRIVATE)
         paintVideoSummary(p)
         mirrorActiveSlot(p)
@@ -253,6 +258,7 @@ class TakConnectActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (::airDataPanel.isInitialized) airDataPanel.pause()
         sdHandler.removeCallbacks(sdTick)
     }
 
@@ -358,7 +364,7 @@ class TakConnectActivity : AppCompatActivity() {
     }
 
     /**
-     * ⚠ IRREVERSIBLE, AND ON A PUBLIC-SAFETY AIRFRAME THE FILES MAY BE EVIDENCE.
+     * ⚠ IRREVERSIBLE, AND THE FILES MAY BE IMPORTANT RECORDS.
      *
      * Thus: the aircraft is named, the free space is quoted so the pilot can see whether the card
      * holds anything, and the positive button says what it does rather than "OK". The result
@@ -500,8 +506,8 @@ class TakConnectActivity : AppCompatActivity() {
      * Section 6 — ELEVATED (stored ENHANCED) or BASIC. The mode itself is decided on first run by
      * [AppMode.settle], never here; this screen only offers the change.
      *
-     * ⚠ **THE PASSWORD IS ON THIS CONTROL AND IN BOTH DIRECTIONS** (design decision). In
-     * Basic the configuration locks take no password at all, so this is the only gate left:
+     * ⚠ **THE CONFIRMATION IS ON THIS CONTROL AND IN BOTH DIRECTIONS** (design decision). In
+     * Basic the configuration locks ask for no confirmation at all, so this is the only gate left:
      * without it, a user could reach Basic, untick a lock for free, and return to Elevated with
      * every section editable. And Basic -> Elevated is NOT the safe direction — it re-narrows the
      * audience, and a team that can see the video loses it — so it asks too. A deliberate
@@ -509,9 +515,9 @@ class TakConnectActivity : AppCompatActivity() {
      *
      * ⚠ **REFUSED IN FLIGHT AND WITH A STREAM LIVE — AND CHECKED TWICE.** The
      * transition closes a socket that carries the aircraft's position, camera point and markers,
-     * not only the video link: a supervisor on the Elevated channel would lose the TRACK. The
-     * first version checked only the airborne flag, although the transition's own doc said "or a
-     * stream is live". Asked before the dialog, so nobody types a password for nothing, and again
+     * not only the video link: a supervisor on the Elevated channel would lose the TRACK. Both
+     * the airborne flag and a live stream are checked. Asked before the dialog, so nobody
+     * confirms a change that cannot happen, and again
      * at the moment of the change, so a takeoff while the dialog was open is still caught.
      */
     private fun setupAppModeSection(prefs: android.content.SharedPreferences) {
@@ -586,6 +592,7 @@ class TakConnectActivity : AppCompatActivity() {
         R.id.pfRailTak to R.id.pfTabTak,
         R.id.pfRailVideo to R.id.pfTabVideo,
         R.id.pfRailMapData to R.id.pfTabMapData,
+        R.id.pfRailAirData to R.id.pfTabAirData,
         R.id.pfRailMode to R.id.pfTabMode,
     )
 
@@ -664,7 +671,7 @@ class TakConnectActivity : AppCompatActivity() {
         val advertised = f.advertNow != null
         findViewById<TextView>(R.id.appModeSummary).text = when (mode) {
             AppMode.ENHANCED ->
-                "Elevated. Two TAK accounts, two video servers, Emergency Broadcast. " + when {
+                "Elevated. Two TAK accounts, two video servers, Broadcast Override. " + when {
                     !advertised -> "No video address is advertised, so no channel gets a video link."
                     f.elevatedInUse -> "The live-video link goes only to the Elevated account's channel."
                     // Not "no Elevated account": it is set up, only switched off.
@@ -677,7 +684,7 @@ class TakConnectActivity : AppCompatActivity() {
                 "Basic. One TAK account and one video server. Every active channel receives " +
                     "this aircraft" +
                     (if (advertised) " and its video link." else ". No video address is advertised.") +
-                    " The locks need no password."
+                    " The locks need no confirmation."
         }
     }
 
@@ -921,7 +928,8 @@ class TakConnectActivity : AppCompatActivity() {
     // is not intent: a pause mid-edit would push a half-considered value, and a mid-flight change
     // to RTH or max altitude should be an explicit act. It also deletes a whole class of hazard —
     // these fields fire per keystroke, so "200" would have been three writes (2ft, 20ft, 200ft)
-    // at the same fly-controller channel whose saturation put an aircraft into a wall.
+    // at the same fly-controller channel, and saturating that channel delays the aircraft's
+    // obstacle-avoidance and control traffic.
     //
     // The read-back is the point. Testing proved every layer can lie independently: a write can
     // report OK, the getter can report a value the aircraft does not fly, and an out-of-range
@@ -1046,11 +1054,10 @@ class TakConnectActivity : AppCompatActivity() {
         maxRadius.setText(FlightLimitsController.savedMaxRadiusFt(this))
         rthAlt.setText(FlightLimitsController.savedRthAltitudeFt(this))
 
-        // Auto-save on edit, no Save button — matching the blueprint. These are local prefs
+        // Auto-save on edit, no Save button — by design. These are local prefs
         // only; FlightLimitsController pushes them to the aircraft on its next connect, which
-        // is what the section's subtitle tells the pilot. (An earlier version of this screen
-        // had a Save button that ALSO pushed immediately when connected; both were divergences
-        // from the blueprint and are gone.)
+        // is what the section's subtitle tells the pilot. (No Save button and no immediate
+        // push while connected, by design.)
         val save = {
             FlightLimitsController.save(
                 this, maxAlt.text.toString(), maxRadius.text.toString(), rthAlt.text.toString(),
@@ -1058,8 +1065,8 @@ class TakConnectActivity : AppCompatActivity() {
         }
         // Live range check against the aircraft's own accepted limits. Without this the aircraft
         // rejects an out-of-range value, keeps its old one, and Pre-Flight goes on displaying the
-        // number the pilot typed — which once meant 50 ft on screen and a 151 ft RTH in
-        // the air. Only possible when an aircraft is connected; says so plainly when it is not.
+        // number the pilot typed — so the screen can show one RTH height while the aircraft
+        // flies another. Only possible when an aircraft is connected; says so plainly when it is not.
         val rangeStatus = findViewById<android.widget.TextView>(R.id.limitRangeStatus)
         val refreshRanges = {
             val rth = FlightLimitsController.returnHeightRange()
@@ -1397,8 +1404,8 @@ class TakConnectActivity : AppCompatActivity() {
         val name = queryDisplayName(uri) ?: "Region-${System.currentTimeMillis()}"
         val dtedStatus = findViewById<TextView>(R.id.dtedStatus)
         val importButton = findViewById<Button>(R.id.dtedUploadButton)
-        // ⚠ OFF THE MAIN THREAD. This once ran synchronously here, and a 1.1 GB
-        // region (39 IFSAR tiles, 3.16 GB extracted) blacked the window out for minutes —
+        // ⚠ OFF THE MAIN THREAD. Run synchronously here, a large
+        // region (several GB extracted) blacks the window out for minutes —
         // see DtedStore.importAsync. The button is held down for the duration: a second
         // import into the same shared pool while one is running has no defined outcome.
         importButton?.isEnabled = false
@@ -1667,7 +1674,7 @@ class TakConnectActivity : AppCompatActivity() {
                 mapDownloadSay("Type a correct center latitude and longitude.", problem = true)
                 return@setOnClickListener
             }
-            if (radius == null || radius <= 0 || radius > tiles.MAX_RADIUS_MI) {
+            if (radius == null || radius < 1.0 || radius > tiles.MAX_RADIUS_MI) {
                 mapDownloadSay("Type a radius from 1 to 15 miles.", problem = true)
                 return@setOnClickListener
             }
@@ -1820,7 +1827,10 @@ class TakConnectActivity : AppCompatActivity() {
         } else {
             "Map squares: ${meta.cellCount}, for ${meta.areaLabel}\n" +
                 "Downloaded ${dtedDateFormat.format(java.util.Date(meta.downloadedAtMs))}  ·  " +
-                "FAA effective ${meta.effectiveLabel}$extra"
+                "FAA effective ${meta.effectiveLabel}\n" +
+                (UasfmStore.airspaceMeta(this)?.let {
+                    "Airspace classes: ${it.classCount} areas, ${it.segmentCount} segments"
+                } ?: com.taklite.airspace.CeilingBands.NO_CLASS_DATA_TEXT) + extra
         }
     }
 
@@ -1852,9 +1862,8 @@ class TakConnectActivity : AppCompatActivity() {
      * nothing populates that cache unless something has called `requestLocationUpdates()`. On a
      * Smart Controller where no app has done so, `dumpsys location` shows the gps provider with
      * `mStarted=false`, `request=OFF`, `last location=null` — permanently, outdoors included.
-     * The old message here told the pilot to "go outside for a moment", which was confidently
-     * wrong advice for a receiver that was never switched on (found with the aircraft connected
-     * outdoors).
+     * Telling the pilot to "go outside for a moment" is wrong advice for a receiver that was
+     * never switched on.
      */
     private fun fillCentreFromLocation(
         latId: Int = pendingLocationTarget.first,
@@ -1959,6 +1968,8 @@ class TakConnectActivity : AppCompatActivity() {
         internal const val KEY_TAK_LOCKED = "tak_config_locked"
         internal const val KEY_VIDEO_LOCKED = "video_config_locked"
         internal const val KEY_BATTERY_LOCKED = "battery_levels_locked"
+        /** The lock of the AirData group. */
+        internal const val KEY_AIRDATA_LOCKED = "airdata_config_locked"
 
         // ⚠ ONLY WHAT THE SUMMARY READS. The rest of the TAK keys went to
         // [TakServerPanel] with the fields that write them, and two
@@ -2055,10 +2066,9 @@ class TakConnectActivity : AppCompatActivity() {
          * The login is NOT split. One pair authorises the publish on either protocol: SRT has no
          * login of its own, and the media server reads the same credentials out of the stream id.
          *
-         * ⚠ It also recovers from the SHORT-LIVED SPLIT LAYOUT that two development builds
-         * wrote (`rtsp_user`/`rtsp_pass`). Those keys are read back into the one login if the
-         * original is empty, so a controller that ran that build does not come up with no
-         * credentials.
+         * ⚠ It also recovers from an older SPLIT LAYOUT (`rtsp_user`/`rtsp_pass`). Those keys are
+         * read back into the one login if the original is empty, so a controller that has them
+         * does not come up with no credentials.
          */
         internal fun migrateVideoProtocolSplit(prefs: android.content.SharedPreferences) {
             if (prefs.getBoolean(KEY_V_PROTO_SPLIT_MIGRATED, false)) return

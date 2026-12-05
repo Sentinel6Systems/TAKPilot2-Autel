@@ -234,7 +234,9 @@ class TakServerPanel(
             // guarded — a throw from the closing socket must NOT abort the logout (that crash was
             // why logout never stuck). clearEnrollment + the logged-out flag always run.
             runCatching { VideoStreamerHolder.stop() }
-            runCatching { TakBridgeHolder.stop() }
+            // The telemetry-only bridge starts below, thus the flight log continues in the
+            // same file: a Log Out in flight does not split the flight (design decision).
+            runCatching { TakBridgeHolder.stop(finalizeFlight = false) }
             runCatching { TakManager.getInstance().disconnect() }
             // NOT stop(): logging out of TAK does not mean the app is done. See releaseIfIdle.
             runCatching { TakForegroundService.releaseIfIdle(applicationContext) }
@@ -715,7 +717,7 @@ class TakServerPanel(
         ) {
             // ⚠ DO NOT RE-DIAL A CONNECTION THAT IS ALREADY UP. This runs
             // on every onCreate, and a reconnect tears the Elevated socket down and re-dials
-            // it — which also used to end a running Emergency Broadcast. A pilot
+            // it — which also used to end a running Broadcast Override. A pilot
             // opening this screen to read a channel must change nothing on the wire.
             if (TakManager.getInstance().isVideoChannelConnected()) {
                 // ⚠ BUT THE LIST STILL HAS TO BE READ. refreshVideoChannels() used to be reachable only

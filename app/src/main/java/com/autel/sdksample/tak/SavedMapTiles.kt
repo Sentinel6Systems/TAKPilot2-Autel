@@ -54,7 +54,8 @@ class SavedMapTiles(private val context: Context) :
             for (z in asked.z downTo CustomMapTiles.BASE_ZOOM) {
                 val src = CustomMapTiles.ancestor(asked, z)
                 val file = CustomMapTiles.fileFor(context, tmpl, src) ?: continue
-                val bitmap = BitmapFactory.decodeFile(file.path) ?: return null
+                // A file that does not decode is skipped, and the next zoom below is tried.
+                val bitmap = BitmapFactory.decodeFile(file.path) ?: continue
                 if (z == asked.z) {
                     return ExpirableBitmapDrawable(bitmap).also {
                         ExpirableBitmapDrawable.setState(it, ExpirableBitmapDrawable.EXPIRED)

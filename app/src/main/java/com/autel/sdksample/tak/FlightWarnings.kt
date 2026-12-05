@@ -11,7 +11,7 @@ import com.taklite.util.AppLog
  * (Explorer) shows. Without them, the controller can make warning sounds for compass
  * interference while the screen shows nothing to explain them.
  *
- * **This object is fed. It does not subscribe.** The same contract as [FlightPathLogger]:
+ * **This object is fed. It does not subscribe.** The same contract as the flight log (`FlightLog`):
  * the bridge's fly-controller callback calls [onStatus] with the `FlyControllerStatus` that
  * it already receives. No new SDK listeners. The call is cheap:
  * compute a small set, log only the changes.
@@ -51,8 +51,8 @@ object FlightWarnings {
          *  no reason — see [returningHome]. */
         RTH_OTHER(false, "RETURNING HOME"),
         /** Set by AutelAvoidance when connect-time enforcement could not verify a switch
-         *  against the aircraft. On one flight the LANDING_PROTECT write timed out
-         *  with no retry, and the aircraft flew unprotected while the app showed the
+         *  against the aircraft. A switch write (for example LANDING_PROTECT) can time out
+         *  with no retry, leaving the aircraft unprotected while the app shows the
          *  Pre-Flight selection. Amber: the pilot must KNOW the aircraft does not hold it. */
         AVOIDANCE_NOT_APPLIED(false, "AVOIDANCE SETTING NOT APPLIED"),
         /** Set from the bridge's gimbal feed through [GimbalPitchMonitor].
@@ -203,6 +203,13 @@ object FlightWarnings {
 
         return out
     }
+
+    /**
+     * The labels of the aircraft warnings that are active now, for the flight log's
+     * `app_Warning` column. The log writes each label on the row where it turns active.
+     * `DEBUG LOG ON` is not an aircraft warning and is not in this list.
+     */
+    fun activeLabels(): List<String> = synchronized(lock) { active.map { it.label } }
 
     /**
      * The lines of a banner the pilot's ✕ may hide. `DEBUG LOG ON` is not one of them

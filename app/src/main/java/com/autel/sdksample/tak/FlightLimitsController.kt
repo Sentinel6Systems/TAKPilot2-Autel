@@ -25,9 +25,9 @@ import com.taklite.util.AppLog
  * it. Both are gone. The reasoning that built them was careful and still wrong:
  * the SDK call does send `MAV_CMD_SET_MSN_EMERGENCY`, and `MAV_CMD_SET_*` does set a parameter
  * rather than command an action — but the parameter has no home on this airframe. The write
- * timed out after 10 s on every attempt for eleven days, the SDK has no getter to read it back
+ * timed out after 10 s on every attempt, the SDK has no getter to read it back
  * (whole-aar sweep: seven classes touch `EmergencyAction`, all write-only), and Autel Explorer
- * V3.1.134 — decompiled off the controller — offers no such setting either. Its only
+ * offers no such setting either. Its only
  * lost-action control is a WAYPOINT MISSION one.
  *
  * The aircraft returns home on link loss because that is the only thing it does. The Enter
@@ -184,8 +184,8 @@ object FlightLimitsController {
      *     business gating aircraft safety parameters.
      *  2. **A reconnect never re-applied.** `onProductConnected()` re-armed the listeners but
      *     left the latch set, so after a battery swap or an aircraft reboot the limits were
-     *     silently never re-sent. An RTH altitude changed in Pre-Flight was ignored for two
-     *     flights — because nothing between the edit and the flight ever started a TAK
+     *     silently never re-sent. An RTH altitude changed in Pre-Flight could be ignored for
+     *     whole flights — because nothing between the edit and the flight ever started a TAK
      *     connection.
      *
      * Pre-Flight tells the pilot "Applied automatically when the aircraft connects". This is now
@@ -211,7 +211,7 @@ object FlightLimitsController {
      * Called from the DEBOUNCED Pre-Flight edit path — never wire this straight to a TextWatcher.
      * Those fields fire on every keystroke, so typing "200" without a debounce would send three
      * separate writes (2ft, 20ft, 200ft) to the fly-controller channel. Bursting writes at that
-     * channel once put an aircraft into a wall.
+     * channel can starve the flight control link.
      */
     fun pushLimitsNow(context: Context): Boolean {
         val fc = AutelProductHolder.evo2?.flyController ?: return false
@@ -245,6 +245,15 @@ object FlightLimitsController {
         private set
     @Volatile var aircraftMaxRangeM: Float? = null
         private set
+
+    /**
+     * Takes the two limits that [AircraftSettingsDump] reads one time at connect, so that the
+     * ENTER FLIGHT card has the aircraft's own values without a call of its own.
+     */
+    internal fun noteConnectRead(maxAltM: Float? = null, returnHeightM: Float? = null) {
+        maxAltM?.let { aircraftMaxAltM = it }
+        returnHeightM?.let { aircraftReturnHeightM = it }
+    }
 
     /**
      * The battery levels the AIRCRAFT actually holds, in percent — null until it tells us.
@@ -458,8 +467,8 @@ object FlightLimitsController {
      * says, then hands the caller a line fit to show a pilot.
      *
      * WHY THIS IS THE IMPORTANT HALF. Every layer has been found capable of lying on its own: `setReturnHeight` reported OK for a value the aircraft did not fly, an out-of-range
-     * value was rejected while Pre-Flight kept displaying it, and the pilot flew two sorties on a
-     * setting they believed they had changed. The only statement worth making to a pilot is what
+     * value was rejected while Pre-Flight kept displaying it, and a pilot can fly on a
+     * setting they believe they have changed. The only statement worth making to a pilot is what
      * the aircraft answers when asked.
      *
      * The getters are one-shot ParamsQueryPackets (`SM_RTH_Height` and friends) — verified in the
@@ -695,7 +704,7 @@ object FlightLimitsController {
      *
      * It is gone because the setting it targets does not exist on this airframe. The SDK's
      * `EmergencyAction` (NONE/HOVER/LAND/GO_HOME) is generic Autel scaffolding, and Autel
-     * Explorer V3.1.134 — decompiled — has no signal-loss picker either: its only
+     * Explorer offers no such setting either: its only
      * lost-action control is a WAYPOINT MISSION setting. The aircraft returns home on link
      * loss because that is the only thing it does, confirmed in flight. Nothing was being
      * set, so nothing is lost by not asking, and the pilot now gets their settings confirmed

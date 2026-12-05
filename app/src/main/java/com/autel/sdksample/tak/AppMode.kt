@@ -42,11 +42,11 @@ enum class AppMode(
      */
     val label: String,
 ) {
-    /** The two-account build: two TAK accounts, two video servers, Emergency Broadcast. On screen,
+    /** The two-account build: two TAK accounts, two video servers, Broadcast Override. On screen,
      *  "Elevated". */
     ENHANCED("Elevated"),
 
-    /** One TAK account, one video server, no Emergency Broadcast. */
+    /** One TAK account, one video server, no Broadcast Override. */
     BASIC("Basic");
 
     companion object {
@@ -91,7 +91,7 @@ enum class AppMode(
         fun secondVideoServerAllowed(prefs: SharedPreferences): Boolean = of(prefs) == ENHANCED
 
         /**
-         * May Emergency Broadcast be started?
+         * May Broadcast Override be started?
          *
          * It exists to push the video past the split for 15 minutes. With one account every
          * active channel already has the link, thus in BASIC the control would change nothing.
@@ -199,7 +199,7 @@ enum class AppMode(
          *  - the active slot is 2 (the stream PUBLISHES there);
          *  - slot 1 advertises "other" (the CoT names Server 2 whatever is published);
          *  - Server 2 has a host (somebody set it up; hiding it would lose that configuration
-         *    behind a password the pilot may not have).
+         *    behind a section the pilot cannot see).
          */
         fun secondVideoServerInUse(prefs: SharedPreferences): Boolean =
             prefs.getInt(VideoServersPanel.KEY_V_ACTIVE_SLOT, 1) == 2 ||

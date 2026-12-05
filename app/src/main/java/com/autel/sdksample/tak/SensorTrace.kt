@@ -20,7 +20,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Writes the RAW sensor values of the aircraft to Downloads/TAKPilot2 Sensors, two rows each
+ * Writes the RAW sensor values of the aircraft to Downloads/TAKPilot2/debugLog, two rows each
  * second, on the ground and in flight. It is the instrument for characterising the sensors.
  *
  * **It records. It changes nothing.** No value that this object holds goes to a marker, the
@@ -44,7 +44,11 @@ import java.util.TimeZone
 object SensorTrace {
 
     private const val TAG = "SensorTrace"
-    private const val SUBFOLDER = "TAKPilot2 Sensors"
+    /** The debug log folder: all files that the Debug log switch makes are here.
+     *  `AppLog` writes its `app-` files to the same folder. */
+    private const val SUBFOLDER = "TAKPilot2/debugLog"
+    /** This object's files. The size limit counts and deletes only these. */
+    private const val FILE_PREFIX = "sensors-"
     private const val FOLDER_MAX_BYTES = 30L * 1024 * 1024
     private const val SAMPLE_MS = 500L
     private const val FLUSH_MS = 5000L
@@ -222,7 +226,7 @@ object SensorTrace {
     /** One file for each process. The name is the time of the first row. */
     private fun createFile() {
         val ctx = context() ?: return
-        val name = "sensors-${fileNameFormat.format(Date())}.csv"
+        val name = "$FILE_PREFIX${fileNameFormat.format(Date())}.csv"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             enforceFolderCap()
             val values = ContentValues().apply {
@@ -242,7 +246,8 @@ object SensorTrace {
         AppLog.i(TAG, "sensor trace started: $name")
     }
 
-    /** The oldest files go first until the folder is below [FOLDER_MAX_BYTES]. */
+    /** The oldest sensor files go first until they are below [FOLDER_MAX_BYTES]. The folder is
+     *  shared with `AppLog`: this limit must not count or delete a file of a different writer. */
     private fun enforceFolderCap() {
         runCatching {
             val resolver = context()?.contentResolver ?: return
@@ -251,8 +256,8 @@ object SensorTrace {
             resolver.query(
                 collection,
                 arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.SIZE),
-                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-                arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER%"),
+                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
+                arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$SUBFOLDER/%", "$FILE_PREFIX%"),
                 "${MediaStore.Downloads.DATE_ADDED} ASC",
             )?.use { c ->
                 val idCol = c.getColumnIndexOrThrow(MediaStore.Downloads._ID)

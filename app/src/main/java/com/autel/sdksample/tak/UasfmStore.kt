@@ -45,18 +45,28 @@ object UasfmStore {
      * | `FAA_UAS_FacilityMap_Data_V5` | 0 | years old |
      *
      * `_V5` reads like "version 5, therefore newest" — it is not; it sits alongside `_V5_Dev`
-     * and `_V5_AppTest` and is a stale snapshot. This app shipped against `_V5` and reported
-     * a **0 ft ceiling in a grid that has a non-zero ceiling**, from data years out of date.
-     * Caught by a spot check, cross-checked against the FAA's own
-     * "Visualize it" viewer, which agrees with this layer.
+     * and `_V5_AppTest` and is a stale snapshot. Read from `_V5`, a grid that has a non-zero
+     * ceiling reports a **0 ft ceiling**, from data years out of date. The FAA's own
+     * "Visualize it" viewer agrees with this layer.
      *
      * **`MAP_EFF` is the tell.** If a spot check ever returns an effective date that isn't
-     * roughly current, the layer is wrong — that field was visible when the layer was first
-     * chosen and was already years old, and not questioning it is what let this through.
+     * roughly current, the layer is wrong.
      */
     private const val SERVICE_URL =
         "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/arcgis/rest/services/" +
             "FAA_UAS_FacilityMap_Data/FeatureServer/0/query"
+
+    /**
+     * The airspace class polygons and the special air traffic rule areas, on the
+     * same FAA server as the grid. They go with the grid in ONE download for ONE area.
+     */
+    private const val SERVICES_BASE =
+        "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/arcgis/rest/services/"
+    private const val CLASS_URL = SERVICES_BASE + "Class_Airspace/FeatureServer/0/query"
+    private const val BOUNDARY_URL = SERVICES_BASE + "Boundary_Airspace/FeatureServer/0/query"
+
+    /** A paging fault must not become a request loop. One area has some tens of polygons. */
+    private const val MAX_AIRSPACE_PAGES = 10
 
     /** This layer's `maxRecordCount` is 2000 (the stale `_V5` one was 1000). */
     private const val PAGE_SIZE = 2000
@@ -86,7 +96,7 @@ object UasfmStore {
     )
 
     /** Square bbox of [radiusMi] around a point. Longitude degrees shrink with latitude, which
-     *  matters a lot at high latitudes — at 60°N a degree of longitude is half the
+     *  matters a lot at high latitudes — there a degree of longitude can be half the
      *  ground distance it is at the equator, so without the cos() term a "50 mile" box would
      *  come out half as wide as asked. */
     fun bboxAround(lat: Double, lon: Double, radiusMi: Double): Bbox {
@@ -106,10 +116,18 @@ object UasfmStore {
         AppLog.w(TAG, "meta read failed: ${t.message}"); null
     }
 
+    /** The count of the stored airspace polygons. Null = the stored data has none. */
+    fun airspaceMeta(context: Context): UasfmAirspaceMetaEntity? = try {
+        UasfmDatabase.get(context).uasfmDao().airspaceMeta()
+    } catch (t: Throwable) {
+        AppLog.w(TAG, "airspace meta read failed: ${t.message}"); null
+    }
+
     fun clear(context: Context) {
         try {
             UasfmDatabase.get(context).uasfmDao().clearAll()
             UasfmIndex.invalidate()
+            AirspaceIndex.invalidate()
             AppLog.i(TAG, "cleared downloaded UASFM data")
         } catch (t: Throwable) {
             AppLog.w(TAG, "clear failed: ${t.message}")
@@ -252,11 +270,17 @@ object UasfmStore {
             AppLog.w(TAG, "$offGrid feature(s) were off the 1/120 degree grid and were SKIPPED " +
                 "— if this is non-zero the FAA grid assumption in UasfmIndex needs revisiting")
         }
-        if (byCell.isEmpty()) {
+        // The airspace polygons of the same area. A failure here fails the download: the grid
+        // and the class data are one dataset, and a grid with no class data would show
+        // "No airspace class data" where the pilot expects a class.
+        val airspace = fetchAirspace(bbox)
+        val classCount = airspace.count { it.kind == UasfmAirspaceEntity.KIND_CLASS }
+        val segmentCount = airspace.size - classCount
+
+        if (byCell.isEmpty() && airspace.isEmpty()) {
             return DownloadResult(null,
-                "The FAA has no ceiling data for that area. It is probably uncontrolled " +
-                    "airspace, where the 400 ft limit of Part 107 applies. Nothing was changed.",
-                offGrid)
+                "The FAA has no ceiling data and no airspace class data for that area. " +
+                    "Nothing was changed.", offGrid)
         }
 
         val cells = byCell.map { (k, ceiling) ->
@@ -273,11 +297,112 @@ object UasfmStore {
             effectiveLabel = formatEffective(effMin, effMax),
             south = bbox.south, west = bbox.west, north = bbox.north, east = bbox.east,
         )
-        UasfmDatabase.get(context).uasfmDao().replaceAll(cells, meta)
+        UasfmDatabase.get(context).uasfmDao().replaceAll(
+            cells, meta, airspace, UasfmAirspaceMetaEntity(classCount = classCount, segmentCount = segmentCount))
         UasfmIndex.invalidate()
-        AppLog.i(TAG, "downloaded ${cells.size} UASFM cell(s) for '$areaLabel' " +
+        AirspaceIndex.invalidate()
+        AppLog.i(TAG, "downloaded ${cells.size} UASFM cell(s), $classCount class area(s) and " +
+            "$segmentCount segment(s) for '$areaLabel' " +
             "(eff ${meta.effectiveLabel}, $offGrid off-grid skipped)")
         return DownloadResult(meta, null, offGrid)
+    }
+
+    // ---- The airspace polygons ----
+
+    /**
+     * The class polygons (B, C, D, E) and the special air traffic rule segments that touch
+     * [bbox]. Throws when the FAA service gives an error or the pages do not end.
+     */
+    private fun fetchAirspace(bbox: Bbox): List<UasfmAirspaceEntity> {
+        val out = ArrayList<UasfmAirspaceEntity>()
+        forEachFeature(
+            CLASS_URL, bbox, "TYPE_CODE='CLASS'",
+            "NAME,CLASS,LOCAL_TYPE,LOWER_VAL,LOWER_UOM,LOWER_CODE",
+        ) { attrs, rings ->
+            val cls = text(attrs, "CLASS").uppercase()
+            if (cls !in setOf("B", "C", "D", "E")) return@forEachFeature
+            val lower = if (attrs.isNull("LOWER_VAL")) 0.0 else attrs.optDouble("LOWER_VAL", 0.0)
+            // A floor as a flight level is in hundreds of feet.
+            val lowerFt = if (text(attrs, "LOWER_UOM").equals("FL", ignoreCase = true)) lower * 100 else lower
+            out.add(UasfmAirspaceEntity(
+                kind = UasfmAirspaceEntity.KIND_CLASS,
+                name = text(attrs, "NAME"),
+                airspaceClass = cls,
+                localType = text(attrs, "LOCAL_TYPE"),
+                lowerFt = Math.round(lowerFt).toInt(),
+                lowerCode = text(attrs, "LOWER_CODE"),
+                rings = com.taklite.airspace.AirspacePolygon.encode(rings),
+            ))
+        }
+        forEachFeature(BOUNDARY_URL, bbox, "TYPE_CODE='SATA'", "NAME,SECTOR") { attrs, rings ->
+            val name = com.taklite.airspace.AirspaceLookup.segmentName(text(attrs, "SECTOR"), text(attrs, "NAME"))
+            if (name.isEmpty()) return@forEachFeature
+            out.add(UasfmAirspaceEntity(
+                kind = UasfmAirspaceEntity.KIND_SEGMENT, name = name,
+                airspaceClass = "", localType = "", lowerFt = 0, lowerCode = "",
+                rings = com.taklite.airspace.AirspacePolygon.encode(rings),
+            ))
+        }
+        return out
+    }
+
+    /** A text field of a feature. A JSON null is an empty text, not the word "null". */
+    private fun text(attrs: JSONObject, key: String): String =
+        if (attrs.isNull(key)) "" else attrs.optString(key, "").trim()
+
+    /** Each polygon feature of one layer in [bbox], with its rings as `lon, lat` arrays. */
+    private fun forEachFeature(
+        serviceUrl: String, bbox: Bbox, where: String, outFields: String,
+        onFeature: (JSONObject, List<DoubleArray>) -> Unit,
+    ) {
+        var offset = 0
+        var pages = 0
+        while (true) {
+            if (pages >= MAX_AIRSPACE_PAGES) {
+                throw IllegalStateException("Could not download the airspace data of the whole area. " +
+                    "Nothing was saved. Try a smaller radius.")
+            }
+            val sb = StringBuilder(serviceUrl)
+            sb.append("?where=").append(enc(where))
+            sb.append("&geometry=").append(enc("${bbox.west},${bbox.south},${bbox.east},${bbox.north}"))
+            sb.append("&geometryType=esriGeometryEnvelope&inSR=4326")
+            sb.append("&spatialRel=esriSpatialRelIntersects&f=json")
+            sb.append("&outFields=").append(enc(outFields))
+            sb.append("&returnGeometry=true&outSR=4326")
+            sb.append("&orderByFields=OBJECTID")
+            sb.append("&resultOffset=").append(offset)
+            sb.append("&resultRecordCount=").append(PAGE_SIZE)
+            val json = httpGetJson(sb.toString())
+            json.optJSONObject("error")?.let {
+                throw IllegalStateException("FAA service error: ${it.optString("message", "unknown")}")
+            }
+            val features = json.optJSONArray("features") ?: break
+            if (features.length() == 0) break
+            for (i in 0 until features.length()) {
+                val f = features.optJSONObject(i) ?: continue
+                val attrs = f.optJSONObject("attributes") ?: continue
+                val ringsJson = f.optJSONObject("geometry")?.optJSONArray("rings") ?: continue
+                val rings = ArrayList<DoubleArray>()
+                for (r in 0 until ringsJson.length()) {
+                    val ring = ringsJson.optJSONArray(r) ?: continue
+                    val flat = DoubleArray(ring.length() * 2)
+                    var ok = ring.length() >= 3
+                    for (p in 0 until ring.length()) {
+                        val pt = ring.optJSONArray(p)
+                        val lon = pt?.optDouble(0, Double.NaN) ?: Double.NaN
+                        val lat = pt?.optDouble(1, Double.NaN) ?: Double.NaN
+                        if (!lon.isFinite() || !lat.isFinite()) { ok = false; break }
+                        flat[2 * p] = lon; flat[2 * p + 1] = lat
+                    }
+                    if (ok) rings.add(flat)
+                }
+                if (rings.isNotEmpty()) onFeature(attrs, rings)
+            }
+            offset += features.length()
+            pages++
+            val more = json.optBoolean("exceededTransferLimit", false) || features.length() == PAGE_SIZE
+            if (!more) break
+        }
     }
 
     /** True if [value] degrees sits near the centre of grid index [index] (within 10% of a

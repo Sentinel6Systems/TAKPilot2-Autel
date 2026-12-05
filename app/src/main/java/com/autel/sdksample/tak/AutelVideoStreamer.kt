@@ -264,11 +264,10 @@ class AutelVideoStreamer(
         /**
          * The url with the password masked, for the screen and the log.
          *
-         * ⚠ **It must distinguish "set" from "empty".** It used to print `user:***@` whenever the
-         * USERNAME was non-empty, so a missing password looked identical to a present one — and
+         * ⚠ **It must distinguish "set" from "empty".** Printing `user:***@` whenever the
+         * USERNAME is non-empty makes a missing password look identical to a present one — and
          * the Pre-Flight preview, the one place a pilot would check, could not answer the
-         * question it exists to answer. A password really was empty once and the screen
-         * showed stars for it.
+         * question it exists to answer.
          *
          * **This is the PUSH address, not the playback address.** The two were the same string
          * until SRT arrived. The push address is the one built from the fields on the screen, so
@@ -379,10 +378,10 @@ class AutelVideoStreamer(
     private var framesAtLastLog = 0
     private var bytesSinceLastLog = 0L
     // ⚠ ACCUMULATED, NOT SNAPSHOT. The library reports a rate about once a SECOND; the link
-    // line covers TEN. Keeping only the most recent callback printed one arbitrary second
+    // line covers TEN. Keeping only the most recent callback prints one arbitrary second
     // beside a ten-second mean, and video is bursty — the second holding a keyframe carries
-    // several times the bytes of its neighbours. That produced readings from 26 to 2497 kbps
-    // on a link that was doing neither, which is the opposite of what the line is for.
+    // several times the bytes of its neighbours. The readings then swing far above and below
+    // what the link is doing, which is the opposite of what the line is for.
     //
     // Written on the main thread (the library posts there) and drained on the encoder thread,
     // hence the atomics.
@@ -636,10 +635,9 @@ class AutelVideoStreamer(
             return
         }
         AppLog.w(TAG, "connection failed: $reason")
-        // ⚠ A REFUSAL IS NOT A DROPPED LINK, so retrying it only hammers the server. In
-        // one test a missing SRT passphrase produced SRT_REJ_PEER twelve times over 24
-        // seconds, and every attempt was answered the same way — the server had already
-        // decided. The RTSP side has always given up at once on its auth error; this is the
+        // ⚠ A REFUSAL IS NOT A DROPPED LINK, so retrying it only hammers the server. A
+        // missing SRT passphrase produces SRT_REJ_PEER on every attempt — the server has
+        // already decided. The RTSP side gives up at once on its auth error; this is the
         // same rule for the transport that reports the same thing under another name.
         if (NON_RETRYABLE.any { it in reason }) {
             AppLog.w(TAG, "the server refused this stream — not retrying")
@@ -668,7 +666,7 @@ class AutelVideoStreamer(
      * retries ran out, or the login failed. Hand it back to [VideoStreamerHolder], which drops
      * it and clears the url. Before this, the dead instance stayed parked in the holder, so
      * `isActive` stayed true: the pill sat on amber, one LIVE touch only stopped it, and an
-     * Emergency Broadcast start took it for "connecting" and did not restart the stream.
+     * Broadcast Override start took it for "connecting" and did not restart the stream.
      * Posted, because the clients report on their own threads.
      */
     private fun gaveUp() {

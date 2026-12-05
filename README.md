@@ -12,7 +12,11 @@ The application:
 - shows the visible camera, the thermal camera, or the thermal picture in a window on the visible
   picture (PIP);
 - can send its live-video link to one TAK channel only, while every other channel still gets the
-  position and markers, with a time-limited override that sends the link to every channel.
+  position and markers, with a time-limited override that sends the link to every channel;
+- writes one flight log for each flight, a CSV file in the column format that AirData UAV reads, in
+  `Downloads/TAKPilot2/flightLog`, and can upload it to AirData after the flight (section 2.3);
+- shows the FAA airspace class and the UAS Facility Map ceiling at the takeoff point on the ENTER
+  FLIGHT card, and an airspace line on the flight screen.
 
 It is built on Autel's SDK sample application. The TAKPilot2 code is in `com/autel/sdksample/tak/`
 and `com/taklite/`; everything else under `com/autel/` is Autel's sample, in places modified.
@@ -85,7 +89,15 @@ refuse a commit that stages one:
 cp tools/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 ```
 
-### 2.3 The patched SDK
+### 2.3 AirData upload (optional)
+
+The automatic upload of the flight log needs an AirData application key, which AirData gives to
+developers on request. Copy `app/airdata.properties.example` to `app/airdata.properties` and put the
+key after `AIRDATA_APP_KEY=`. The file is git-ignored. Without it the AirData group in Pre-Flight
+Setup says it waits for an AirData app key and sends nothing; the flight log is still written, and
+you can upload the file to AirData by hand.
+
+### 2.4 The patched SDK
 
 The app builds against `app/libs/autel-sdk-release-xl726.aar`, a copy of Autel's SDK patched so it
 recognises the 640T V3's camera (which reports itself as `XL726`, a model no published SDK knows).
@@ -110,7 +122,9 @@ application and kept on the device.
   data, the small map's source (Street, Hybrid, or a custom tile server you set) and an offline
   copy of the custom map for an area.
 - **Application Mode** is **Elevated** (two TAK accounts — one carries the video link to a single
-  channel — two video servers, Emergency Broadcast) or **Basic** (one account, one video server).
+  channel — two video servers, Broadcast Override) or **Basic** (one account, one video server).
+- **AirData** holds the AirData upload token, the switch for the automatic upload of the flight log,
+  and the list of recent flight logs with their upload state.
 - **Configuration locks** keep a group from being changed by accident. To unlock one, touch the lock
   at the right of its title, turn on the switch in the confirmation and touch Unlock; changing the
   Application Mode asks the same way. In Basic mode a lock opens with one touch.
@@ -130,6 +144,10 @@ Developed and tested on an EVO II Dual 640T V3 with a Smart Controller V3 (Andro
   records from any mode.
 - **Autel Explorer** competes for the aircraft link; the application stops its background process
   when it tries to take the link, and changes nothing permanent on the controller.
+- **At power-on** the controller's launcher opens Autel Explorer. TAKPilot2 answers the same
+  launcher intent (`HomeScreenAtPowerOnActivity`): Android asks once which application to use, and
+  "TAKPilot2" + "Always" opens TAKPilot2 at each power-on. Settings > Apps > TAKPilot2 > Open by
+  default > Clear defaults undoes it.
 - The EVO II drifts slowly in a hover by a few degrees of GNSS velocity noise, more near buildings.
 
 ## 5. Where the code is

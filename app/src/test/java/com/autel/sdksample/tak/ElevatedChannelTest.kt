@@ -172,7 +172,7 @@ class ElevatedChannelTest {
         assertEquals(listOf("cancelEB", "clear"), seams.live.calls)
         // The flight record says WHY, so the core's plain "cancelled" line that follows cannot
         // be read as the pilot's own stop.
-        assertEquals(listOf("emergency-broadcast ended by the change to Basic mode"), seams.recorded)
+        assertEquals(listOf("broadcast-override ended by the change to Basic mode"), seams.recorded)
     }
 
     @Test

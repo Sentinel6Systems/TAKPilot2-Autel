@@ -6,9 +6,9 @@ import org.junit.Test
 
 /**
  * Tests for the erratic-pitch detector. Synthetic 10 Hz streams with a stepped clock —
- * the same feed rate as the bridge's gimbal listener. The "incident" stream reproduces
- * a logged runaway's signature: full-range triangle wave at ~8°/s. The "normal" streams
- * reproduce what healthy logs from the same flight show: fast sweeps that end in holds.
+ * the same feed rate as the bridge's gimbal listener. The oscillation stream reproduces
+ * a runaway's signature: full-range triangle wave at a moderate rate. The "normal" streams
+ * reproduce what healthy recorded samples show: fast sweeps that end in holds.
  */
 class GimbalPitchMonitorTest {
 
@@ -37,7 +37,7 @@ class GimbalPitchMonitorTest {
         return verdict
     }
 
-    /** The incident, replayed from 37 s of logged samples (time offset
+    /** A full-range oscillation, recorded samples (time offset
      *  seconds, pitch degrees). Legs of 20–55° with a reversal each 3–6 s. */
     private val incidentTrace = listOf(
         0.0 to 13.0, 3.0 to -9.9, 6.0 to 28.7, 9.0 to 10.4, 13.0 to -12.9,
@@ -63,21 +63,20 @@ class GimbalPitchMonitorTest {
     }
 
     @Test
-    fun incidentReplayTrips() {
-        // 37 s of the real logged stream must trip — the pilot took 39 s. Replaying the
-        // full logged series offline puts the trip at 30 s after onset.
+    fun oscillationReplayTrips() {
+        // The recorded full-range oscillation must trip inside the 45 s window.
         assertTrue(replay(GimbalPitchMonitor(), incidentTrace))
     }
 
     /**
-     * Six minutes of REAL deliberate searching from the same flight (sampled every ~2 s)
-     * must stay silent. This is the negative case the thresholds were
-     * tuned against; without it, "never false-fires" is only an assertion.
+     * A recorded scan with holds (sampled every ~2 s) must stay silent. This is the
+     * negative case the thresholds were tuned against; without it, "never false-fires"
+     * is only an assertion.
      */
     @Test
-    fun realSearchingFlightNeverTrips() {
+    fun recordedScanWithHoldsNeverTrips() {
         val m = GimbalPitchMonitor()
-        // Legs and holds as flown: sweep, hold, sweep deeper, hold, ease back, hold.
+        // Legs and holds: sweep, hold, sweep deeper, hold, ease back, hold.
         val trace = listOf(
             0.0 to -33.1, 12.0 to -14.8, 20.0 to -12.4, 25.0 to -19.1, 62.0 to -19.1,
             66.0 to -19.4, 74.0 to -37.5, 80.0 to -34.6, 86.0 to -34.6, 90.0 to -66.9,
@@ -92,12 +91,50 @@ class GimbalPitchMonitorTest {
     @Test
     fun singleDeliberateSweepDoesNotTrip() {
         val m = GimbalPitchMonitor()
-        // The rate-alone trap: 10°/s is FASTER than the incident, but one sweep and a
+        // The rate-alone trap: 10°/s is FASTER than the oscillation, but one sweep and a
         // hold has one reversal at most.
         val verdict = run(m, 0.0, listOf(
             9_000L to -10.0,   // 0 -> -90, fast deliberate sweep
             30_000L to 0.0,    // hold
         ))
+        assertFalse(verdict)
+    }
+
+    /**
+     * A false-warning case: one slow tilt to -90 deg (31 s, Precision mode) and
+     * back up to +10 deg (15 s), with a small step the other way now and then, as a real
+     * gimbal sensor gives. An earlier rule counted each small step as a reversal
+     * and gave GIMBAL PITCH ERRATIC over a gimbal that did what the pilot commanded.
+     */
+    @Test
+    fun aSlowTiltDownAndBackWithSensorWobbleDoesNotTrip() {
+        val m = GimbalPitchMonitor()
+        var verdict = false
+        var t = 0L
+        for (i in 0 until 310) {
+            t += stepMs
+            val wobble = if (i % 7 == 0) 0.4 else 0.0
+            verdict = m.onSample(-90.0 * i / 310 + wobble, t) || verdict
+        }
+        for (i in 0 until 150) {
+            t += stepMs
+            val wobble = if (i % 7 == 0) -0.4 else 0.0
+            verdict = m.onSample(-90.0 + 100.0 * i / 150 + wobble, t) || verdict
+        }
+        assertFalse("a slow tilt with wobble is not erratic: ${m.stats()}", verdict)
+    }
+
+    /** A pause in the middle of a tilt, with wobble while the wheel is still, is not a reversal. */
+    @Test
+    fun aTiltWithPausesDoesNotTrip() {
+        val m = GimbalPitchMonitor()
+        var verdict = false
+        var t = 0L
+        var pitch = 0.0
+        repeat(4) {
+            for (i in 0 until 50) { t += stepMs; pitch -= 0.45; verdict = m.onSample(pitch, t) || verdict }
+            for (i in 0 until 30) { t += stepMs; verdict = m.onSample(pitch + if (i % 2 == 0) 0.3 else -0.3, t) || verdict }
+        }
         assertFalse(verdict)
     }
 

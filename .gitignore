@@ -20,3 +20,6 @@ keystore.properties
 
 # Controller logs pulled for reading
 flight-logs/
+
+# The AirData application key. A secret: never commit it.
+app/airdata.properties

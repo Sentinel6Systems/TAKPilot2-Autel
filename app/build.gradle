@@ -20,6 +20,20 @@ if (autelKeyPropsFile.exists()) {
     autelKeyPropsFile.withInputStream { autelKeyProps.load(it) }
 }
 
+// THE AIRDATA APPLICATION KEY. A secret: it comes from app/airdata.properties,
+// which is in .gitignore. A build with no file, or with an empty value, has an empty key, and
+// the AirData upload is then not in the build. Never put the key in a tracked file, in a
+// commit message or in a log line. The form of the file is in airdata.properties.example.
+def airdataAppKey = ''
+def airdataKeyFile = file('airdata.properties')
+if (airdataKeyFile.exists()) {
+    def p = new Properties()
+    airdataKeyFile.withInputStream { p.load(it) }
+    if (p['AIRDATA_APP_KEY']) {
+        airdataAppKey = p['AIRDATA_APP_KEY'].trim()
+    }
+}
+
 android {
     signingConfigs {
         if (keystorePropsFile.exists()) {
@@ -46,8 +60,8 @@ android {
         targetSdkVersion 29
         // versionName is real semver: TestApplication reports it as <takv version> on every PLI,
         // so it is what a TAK server shows for this client. versionCode only orders installs.
-        versionCode 118
-        versionName "2.5.3"
+        versionCode 138
+        versionName "2.6.0"
         multiDexEnabled true
         if (keystorePropsFile.exists()) {
             signingConfig signingConfigs.config
@@ -63,6 +77,8 @@ android {
         // be identified precisely. Computed at BUILD time, not install time, so it survives an
         // `install -r` that keeps the same APK.
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format('yyyy-MM-dd HH:mm:ss')}\""
+        // Empty when app/airdata.properties is not there. See the note at the top of this file.
+        buildConfigField "String", "AIRDATA_APP_KEY", "\"${airdataAppKey}\""
     }
     buildTypes {
         release {

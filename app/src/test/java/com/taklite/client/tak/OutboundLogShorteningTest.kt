@@ -9,8 +9,8 @@ import org.junit.Test
  * Pins the shortening of the SECOND connection's outbound log line.
  *
  * The split made every outbound CoT go out twice, and both copies logged the whole event.
- * Measured on the controller: `CoT OUT` was 30.7 % of a log file that filled 1 MB every 132 s,
- * and AppLog flushes synchronously on the calling thread every 8 KB — about once a second.
+ * `CoT OUT` then becomes a large share of the log, and AppLog flushes synchronously on the
+ * calling thread every 8 KB — about once a second.
  * The elevated connection's line now names the difference instead of repeating the wire.
  *
  * ⚠ **THE POINT OF THESE TESTS IS THAT THE SHORTENING CANNOT HIDE A REAL DIFFERENCE.** The
@@ -61,7 +61,7 @@ class OutboundLogShorteningTest {
     fun `two wires differing only by the video block match`() {
         assertTrue(TakManager.sameButForVideoBlock(head + tail, head + videoBlock + tail))
         assertTrue(TakManager.sameButForVideoBlock(head + videoBlock + tail, head + tail))
-        // Both carrying it is the Emergency Broadcast case.
+        // Both carrying it is the Broadcast Override case.
         assertTrue(
             TakManager.sameButForVideoBlock(head + videoBlock + tail, head + videoBlock + tail))
     }

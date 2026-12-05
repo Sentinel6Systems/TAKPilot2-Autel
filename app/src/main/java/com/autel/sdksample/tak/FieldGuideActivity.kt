@@ -162,6 +162,7 @@ class FieldGuideActivity : AppCompatActivity() {
         GuideTab.TAK -> tabTak()
         GuideTab.VIDEO -> tabVideo()
         GuideTab.MAP_DATA -> tabMapData()
+        GuideTab.AIRDATA -> tabAirData()
         GuideTab.APPLICATION_MODE -> tabApplicationMode()
         GuideTab.FLIGHT_SCREEN -> tabFlightScreen()
         GuideTab.ACTION_BUTTONS -> tabActionButtons()
@@ -210,6 +211,17 @@ class FieldGuideActivity : AppCompatActivity() {
             "network, the TAK connection, the video server and the settings that are in the " +
             "aircraft. Read the card before each flight. A dash means that the app does not " +
             "know that value yet.")
+        body("Two lines in a box at the bottom of the card show the airspace. The first line " +
+            "has one form: the class of the airspace, then SEG when the aircraft is in a " +
+            "segment, then the height. Example: Class D - SEG - 200 ft AGL. The height is " +
+            "the FAA grid value at the position of the aircraft: red to 50 ft, orange to " +
+            "150 ft, yellow to 250 ft, green above that. Where the FAA grid has no value, " +
+            "the height is 400 ft, and the line is green in Class G. In Class B, C, D or a " +
+            "Class E surface area with no grid value the line is red and shows No Grid: you " +
+            "must have an authorization there. MAX ALT and RTH are the altitude limits in " +
+            "the aircraft: green when the limit is not above the FAA grid value or in " +
+            "Class G, red when it is above. A dash shows a limit that the aircraft did not " +
+            "report yet. The border of the box has the color of the first line.")
 
         divider()
         body("If this guide does not agree with the aircraft, obey the aircraft. Then tell " +
@@ -403,15 +415,17 @@ class FieldGuideActivity : AppCompatActivity() {
             "import of the same area replaces the first.")
 
         sub("FAA Ceilings")
-        body("With this data, the flight screen shows the FAA ceiling at the position of the " +
-            "aircraft.")
+        body("With this data, the flight screen and the ENTER FLIGHT card show the FAA ceiling " +
+            "at the position of the aircraft. The same download gets the airspace classes and " +
+            "the segments, for the places where the FAA grid has no value. If the app shows " +
+            "\"No airspace class data\", download the data again.")
         steps(
             "Touch Use My Location, or type the center of the area.",
             "Type the Radius (mi).",
             "Touch Download.",
         )
-        body("Do not use this data as an approval to fly. It can be out of date. You must " +
-            "get your own airspace approval.")
+        body("This data is information from the FAA. Download it again to get the " +
+            "current data.")
 
         sub("Map Display")
         body("This sets the small map on the flight screen: Street, Hybrid (satellite pictures " +
@@ -445,12 +459,62 @@ class FieldGuideActivity : AppCompatActivity() {
 
     // In BOTH modes: the control exists in both, and the "Elevated mode only" lines need
     // something to refer to.
+    /** The AirData group of Pre-Flight. */
+    private fun tabAirData() {
+        body("This group sends the flight logs of this controller to one AirData account. " +
+            "The app sends a flight log only when the motors are off and no flight is in " +
+            "progress.")
+        body("If the group shows the note \"Non-functional - Waiting for AirData App Key\", " +
+            "the upload does not work yet in this build of the app. You can type the token " +
+            "and set the switch: the app keeps them. Until the upload works, send the flight " +
+            "logs by hand: see the Flight Records tab.")
+        sub("Set up the upload")
+        steps(
+            "Sign in at airdata.com. Go to My Account, then Auto Upload Token. The token " +
+                "has 10 characters and starts with HD.",
+            "In Pre-Flight Setup, open AirData. Type the token in AirData Upload Token.",
+            "Read the line below the token. \"AirData accepted the token.\" shows that the " +
+                "token is correct.",
+            "Set Upload Automatically to on, if you want the app to send each new flight.",
+        )
+        body("All flights from this controller go to the account of this token.")
+        sub("Upload Automatically")
+        body("When the switch is on, the app sends each flight that starts after you set " +
+            "the switch to on. It does not send older flights. The upload starts 60 seconds " +
+            "after the flight log closes, so that you have time to start the next flight. " +
+            "If the motors start in that time, the flight log goes after the next flight.")
+        body("If the controller has no internet, or you turn it off, the flight log waits. " +
+            "It goes when you next open the app with internet, also weeks later.")
+        sub("Flight Logs")
+        body("The list shows the newest 50 flight logs, with the start time in UTC, the " +
+            "size and the state.")
+        table(
+            "State | Meaning",
+            "Waiting | The flight log is in the queue.",
+            "Uploaded | AirData has the flight log.",
+            "Do not upload | You took the flight log out of the queue.",
+            "Failed | The last upload did not succeed. The line gives the reason. The app " +
+                "tries again at the next upload.",
+        )
+        body("To keep a flight off AirData, clear its Upload check box. To put it back in " +
+            "the queue, set the check box again.")
+        sub("Upload Flight Logs Now")
+        body("The button sends each flight log that waits, the oldest first. It also sends " +
+            "flights from before you set the switch to on. The button is not available with " +
+            "no token, with no internet, or while the motors are on.")
+        sub("Lock configuration")
+        body("The lock prevents a change to the token, the switch and the Upload check " +
+            "boxes. The Upload Flight Logs Now button works when the group is locked.")
+        note("If a flight starts during an upload, the upload stops. The flight log stays " +
+            "in the queue.")
+    }
+
     private fun tabApplicationMode() {
         table(
             "Function | Elevated | Basic",
             "TAK accounts | Two | One",
             "Video servers | Two | One",
-            "Emergency Broadcast | Yes | No",
+            "Broadcast Override | Yes | No",
             "Confirmation for the locks | Yes | No",
         )
         body("In Basic mode, every active channel gets the aircraft and, when a video " +
@@ -589,13 +653,22 @@ class FieldGuideActivity : AppCompatActivity() {
         entry(
             emptyList(),
             "FAA Ceiling Line",
-            "The published ceiling at the position of the aircraft. It becomes red if you " +
-                "fly above it. It shows AGL, thus compare it with the AGL line and not " +
+            "The airspace at the position of the aircraft, in one form: the class, then SEG " +
+                "when the aircraft is in a segment, then the height. Example: " +
+                "Class D - SEG - 200 ft AGL. The height is the FAA grid value. With no FAA " +
+                "grid value it is the usual 400 ft limit. The line becomes red if you fly " +
+                "above the height. It shows AGL, thus compare it with the AGL line and not " +
                 "MSL.\n\n" +
-                "Class G: the FAA has no ceiling map here. The usual 400 ft limit applies.\n" +
+                "Red \"No Grid\": Class B, C, D or a Class E surface area with no grid " +
+                "value. You must have an authorization there.\n" +
+                "Yellow \"Approaching Class B 3000 ft MSL\": controlled airspace starts at " +
+                "that height above sea level, and the aircraft is less than 100 ft below " +
+                "it. The line flashes three times. If you climb into that airspace, the " +
+                "line becomes red and shows its class.\n" +
+                "FAA — No Class Data: download the FAA data again in Pre-Flight Setup.\n" +
                 "FAA --- ft AGL: the app does not know. You did not download the data, or " +
                 "you flew out of the area that you downloaded.\n" +
-                "FAA — no fix: the aircraft does not have its GPS position yet.",
+                "FAA — Waiting for Aircraft GPS: the aircraft does not have its GPS position yet.",
         )
 
         sub("Map")
@@ -718,9 +791,9 @@ class FieldGuideActivity : AppCompatActivity() {
         if (AppMode.emergencyBroadcastAllowed(modePrefs())) {
         entry(
             emptyList(),
-            "Emergency Broadcast",
+            "Broadcast Override",
             "Elevated mode only. Every channel gets the live-video link for 15 minutes.\n\n" +
-                "To start: touch and hold LIVE, then touch Start Emergency Broadcast. It " +
+                "To start: touch and hold LIVE, then touch Start Broadcast Override. It " +
                 "shows only when the Elevated account is on. If LIVE is off, the app starts " +
                 "LIVE and asks for permission to send the screen. Accept it. If you refuse, the " +
                 "broadcast stops.\n" +
@@ -820,6 +893,9 @@ class FieldGuideActivity : AppCompatActivity() {
             listOf(
                 "Delete removes a marker from this aircraft only. It stays on the screens " +
                     "of your team for about 3 days.",
+                "A marker that you dropped goes from your map and from the screens of your " +
+                    "team at the same time: 3 days after you last sent it. If you move it, " +
+                    "rename it or send it again, the 3 days start again.",
             ),
         )
 
@@ -1010,17 +1086,44 @@ class FieldGuideActivity : AppCompatActivity() {
         body("The app records each flight automatically, with no switch and no TAK server. " +
             "The record starts when the motors start. It stops when the motors are off for " +
             "10 seconds.")
-        body("The files are in Downloads/TAKPilotFlights on the controller. Each flight " +
-            "makes two files:")
+        body("Each flight makes one file in Downloads/TAKPilot2/flightLog on the controller. " +
+            "The name of the file is the date and the time of the motor start, in UTC: " +
+            "TAKPilot2_2026-01-01_12-00-00.csv. You can open the file in a spreadsheet.")
+        body("The file gets a new row each time the aircraft sends new data, about two rows " +
+            "each second. The file holds:")
         table(
-            "File | Contents | Open it in",
-            ".gpx | The track. | ATAK or Google Earth.",
-            ".csv | One row each second: time, position, altitude, speed, heading, battery " +
-                "and satellites. | A spreadsheet.",
+            "Group | Contents",
+            "Time | The time of each row, in UTC.",
+            "Position | Latitude, longitude, height above the takeoff point, height above " +
+                "sea level, speed, heading and the home point.",
+            "Aircraft | Pitch and roll, the camera angles, the flight mode, motors on or " +
+                "off, in the air or not, and the number of satellites.",
+            "Camera | Each photo and the time that a video records.",
+            "Battery | Percent, voltage, current, temperature, the cell voltages, the serial " +
+                "number and the number of charge cycles.",
+            "Signal | The control signal and the video signal, in percent.",
+            "Events | Each flight mode change, each aircraft warning, and each start, " +
+                "renewal and stop of a Broadcast Override.",
+            "First row | The app version, the aircraft serial number and the aircraft type.",
         )
-        body("Without a GPS position the app records nothing for that time. It does not " +
-            "write a false position.")
-        body("The folder keeps about 50 MB, then deletes the oldest files. To keep a " +
+        body("Without a GPS position the position cells are empty. The app does not write " +
+            "a false position.")
+        body("If you go to Home, Pre-Flight Setup or the Field Guide in flight, the record " +
+            "continues in the same file.")
+        sub("Send a flight to AirData")
+        body("The usual way is the AirData group of Pre-Flight Setup: the app sends the " +
+            "flight logs itself. See the AirData tab.")
+        body("The second way is by hand:")
+        steps(
+            "Connect the controller to a computer with a USB cable.",
+            "Copy the file of the flight from Downloads/TAKPilot2/flightLog to the computer.",
+            "Sign in at airdata.com and upload the file.",
+        )
+        body("A file with a name that ends in .part is a flight in progress. Do not copy " +
+            "it. The app completes the file when the flight ends, or when the app starts " +
+            "the next time.")
+        body("The folder keeps about 300 MB, then deletes files: the uploaded files first, " +
+            "then the oldest. To keep a " +
             "record, copy it to a different location.")
     }
 

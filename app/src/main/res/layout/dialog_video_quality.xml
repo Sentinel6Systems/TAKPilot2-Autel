@@ -24,7 +24,7 @@
         style="@style/takFormRow"
         android:orientation="horizontal" />
 
-    <!-- Emergency Broadcast — FlightActivity.wireEmergencyBroadcastRow. All three stay
+    <!-- Broadcast Override — FlightActivity.wireEmergencyBroadcastRow. All three stay
          GONE unless an Elevated account (video channel) is configured; the text and which of the
          two buttons show follow the running state. It lives in this menu, not in the actions
          column, on purpose (design decision): a long-press and a button that says what it
@@ -45,7 +45,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="Start Emergency Broadcast (15 min)"
+        android:text="Start Broadcast Override (15 min)"
         android:visibility="gone" />
 
     <Button
@@ -54,7 +54,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="Stop Emergency Broadcast"
+        android:text="Stop Broadcast Override"
         android:visibility="gone" />
 
 </LinearLayout>

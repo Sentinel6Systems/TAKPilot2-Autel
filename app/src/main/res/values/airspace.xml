@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- THE AIRSPACE BOX OF THE ENTER FLIGHT CARD, PER-DEVICE.
+         The text size and the padding of the box are for THIS controller's card. On a
+         controller with a narrower ENTER FLIGHT card these sizes make the box too large and
+         break the first line in two, so such a controller needs smaller values in its own
+         resource folder. Each size keeps the longest first line,
+         "CURRENT AIRSPACE: Class D - SEG - 200 ft AGL", on one line. -->
+    <dimen name="home_airspace_text_size">17sp</dimen>
+    <dimen name="home_airspace_pad_h">16dp</dimen>
+    <dimen name="home_airspace_pad_v">8dp</dimen>
+</resources>

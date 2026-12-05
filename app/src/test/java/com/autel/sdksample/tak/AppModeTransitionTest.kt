@@ -350,9 +350,9 @@ class AppModeTransitionTest {
     fun `to BASIC with a broadcast running says it will end`() {
         val running = AppModeTransition.Facts(false, false, false, 1, 1, 1, 1, 0, emergencyActive = true)
         assertTrue(AppModeTransition.describeAudienceChange(AppMode.BASIC, running)
-            .contains("Emergency Broadcast that is running now will END"))
+            .contains("Broadcast Override that is running now will END"))
         assertFalse(AppModeTransition.describeAudienceChange(AppMode.BASIC, f())
-            .contains("Emergency Broadcast"))
+            .contains("Broadcast Override"))
     }
 
     /** ⚠ A publish slot with no host streams nothing, so nothing is advertised. */

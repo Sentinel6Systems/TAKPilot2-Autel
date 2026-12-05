@@ -8,12 +8,12 @@ import com.taklite.util.AppLog
  * Reads every aircraft/controller setting this SDK exposes and writes them to the log, once per
  * connect.
  *
- * WHY. Most of these values are configured in Autel's own app, not here, and until now nothing
- * recorded what they actually were. That left several questions unanswerable from this side:
+ * WHY. Most of these values are configured in Autel's own app, not here, and nothing else
+ * records what they actually are. That left several questions unanswerable from this side:
  * what the stick-mode enum corresponds to on the controller's own "Mode 1/2/3" screen, what the
  * normal gimbal-dial and yaw values are for this airframe, and what the low-battery thresholds
- * are set to — the last of which is directly relevant to the unexplained RTH behaviour (one
- * descent began near 14%, another near 24%).
+ * are set to — the last of which is directly relevant to when a low-battery RTH or descent
+ * starts.
  *
  * The intended workflow: set everything in Autel's app, close it
  * completely, then open this app. What lands in the log is the aircraft's real configuration.
@@ -32,14 +32,17 @@ object AircraftSettingsDump {
     private const val RETRY_DELAY_MS = 6000L
 
     /** Total attempts per value. One retry: enough to survive a slow camera init, not enough
-     *  to become traffic on a channel whose saturation once put an aircraft into a wall. */
+     *  to become traffic on a channel whose saturation starves the flight control link. */
     private const val MAX_ATTEMPTS = 2
 
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     @Volatile private var dumpedForThisConnect = false
 
-    fun onProductDisconnected() { dumpedForThisConnect = false }
+    fun onProductDisconnected() {
+        dumpedForThisConnect = false
+        FlightLogFeed.onProductDisconnected()
+    }
 
     /**
      * Runs the dump once per connect.
@@ -55,15 +58,15 @@ object AircraftSettingsDump {
         val evo = AutelProductHolder.evo2 ?: run { dumpedForThisConnect = false; return }
         AppLog.i(TAG, "---- aircraft settings dump (read-only) ----")
 
-        // Retries once on failure. WHY: once this dump ran 4s after connect, landed in
-        // the middle of XT709 camera enumeration, and SIXTEEN of its reads — every fly-controller
-        // parameter, including flight.returnHeight_m — expired together on the SDK's shared 10s
-        // timeout. The reads themselves are fine; they were issued into a saturated channel. The
-        // dump written to answer these questions was therefore never able to answer them.
+        // Retries once on failure. WHY: a dump that runs a few seconds after connect can land in
+        // the middle of XT709 camera enumeration, and then every fly-controller parameter read,
+        // including flight.returnHeight_m, expires together on the SDK's shared 10s
+        // timeout. The reads themselves are fine; they are issued into a saturated channel, and
+        // without a retry the dump cannot answer its questions.
         //
         // The retry is deliberately ONE. These are diagnostics, and re-issuing reads at volume on
-        // a contended fly-controller channel is the exact shape of the mistake that caused the
-        // wall strike. A value that stays missing is a fine outcome; a read storm is not.
+        // a contended fly-controller channel starves the flight control link. A value that stays
+        // missing is a fine outcome; a read storm is not.
         fun <T> read(
             name: String,
             attempt: Int = 1,
@@ -100,10 +103,17 @@ object AircraftSettingsDump {
         // `getVisualSettingInfo`, is deliberately absent — its vision fields are read from
         // AutelAvoidance's cache instead (see the vision block below).
         val fc = evo.flyController
-        read<String>("aircraft.serial") { fc.getSerialNumber(it) }
-        read<Float>("flight.maxHeight_m") { fc.getMaxHeight(it) }
+        // The serial numbers and the battery cycle count go to the flight log too: it reads
+        // them from FlightLogFeed and makes no call of its own.
+        read<String>("aircraft.serial", onValue = { FlightLogFeed.aircraftSerial = it }) {
+            fc.getSerialNumber(it)
+        }
+        // The two altitude limits go to the ENTER FLIGHT card too (FlightLimitsController).
+        read<Float>("flight.maxHeight_m",
+            onValue = { FlightLimitsController.noteConnectRead(maxAltM = it) }) { fc.getMaxHeight(it) }
         read<Float>("flight.maxRange_m") { fc.getMaxRange(it) }
-        read<Float>("flight.returnHeight_m") { fc.getReturnHeight(it) }
+        read<Float>("flight.returnHeight_m",
+            onValue = { FlightLimitsController.noteConnectRead(returnHeightM = it) }) { fc.getReturnHeight(it) }
         read<Float>("flight.maxHorizontalSpeed_ms") { fc.getMaxHorizontalSpeed(it) }
         read<Float>("flight.maxVZUp_ms") { fc.getMaxVZUp(it) }
         read<Float>("flight.maxVZDown_ms") { fc.getMaxVZDown(it) }
@@ -127,8 +137,8 @@ object AircraftSettingsDump {
         read<Int>("rc.gimbalDialAdjustSpeed") { rc.getGimbalDialAdjustSpeed(it) }
         read<Float>("rc.yawCoefficient") { rc.getYawCoefficient(it) }
         // The ACCEPTED RANGES, not just the current values. Without these a value the controller
-        // silently clamps looks identical to one it honoured — which is how Precision yaw spent
-        // two tuning rounds pinned at the hardware minimum while the log said it had been set.
+        // silently clamps looks identical to one it honoured — a Precision yaw value can sit
+        // pinned at the hardware minimum while the log says it has been set.
         runCatching {
             rc.parameterRangeManager?.let { r ->
                 AppLog.i(TAG, "  rc.range.yawCoefficient = ${r.yawCoefficient}")
@@ -157,17 +167,28 @@ object AircraftSettingsDump {
             onValue = { FlightLimitsController.reportAircraftBatteryLevel(true, it) }) {
             bat.getCriticalBatteryNotifyThreshold(it)
         }
-        read<String>("battery.serial") { bat.getSerialNumber(it) }
+        read<String>("battery.serial", onValue = { FlightLogFeed.batterySerial = it }) {
+            bat.getSerialNumber(it)
+        }
+        // ONE-SHOT, checked in the aar: `EvoBatteryImpl.getDischargeCount` goes to
+        // `BatteryRequestManager2.queryBatteryInfo` -> `sendPacket(CommonCmdRequest, callback)`,
+        // one request and one reply.
+        // ⚠ DO NOT add `getFullChargeCapacity`: it calls `addBatteryRealTimeDataListener`, a
+        // subscription that does not stop (this dump makes one-shot reads only). The full capacity comes from the
+        // battery push that the bridge already receives.
+        read<Int>("battery.dischargeCount", onValue = { FlightLogFeed.dischargeCount = it }) {
+            bat.getDischargeCount(it)
+        }
 
         // Vision positioning — the downward sensors that HOLD A HOVER, distinct from the
         // obstacle-avoidance switches. Read because a hover that wanders or circles is most
-        // often a positioning or compass problem, and until now nothing recorded whether the
-        // vision system was even switched on. This app does not set it.
+        // often a positioning or compass problem, and nothing else records whether the
+        // vision system is even switched on. This app does not set it.
         //
         // Read the vision fields from AutelAvoidance's cache — do NOT open our own
         // getVisualSettingInfo. That call is an uncancellable ~2Hz subscription, not a one-shot;
         // opening it here just to log four lines left a permanent stream on the fly-controller
-        // channel (the repeating-getter trap behind the wall strike). AutelAvoidance
+        // channel (the repeating-getter trap). AutelAvoidance
         // owns the single subscription and publishes the latest object; we read it.
         val v = AutelAvoidance.latestVisualSetting
         if (v == null) {

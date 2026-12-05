@@ -19,6 +19,7 @@ import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -175,6 +176,12 @@ public class TakClient extends Thread {
         while (mRun) {
             try {
                 connect();
+                // Stopped while connect() ran: stopClient closed the old socket fields before
+                // connect() set new ones. Close this socket, and report no "connected".
+                if (!mRun) {
+                    closeConnection(false);
+                    break;
+                }
                 if (listener != null) listener.onConnected();
 
                 byte[] buf = new byte[8192];
@@ -185,8 +192,8 @@ public class TakClient extends Thread {
                 // network says, so any character straddling a chunk boundary was decoded as two
                 // separate malformed fragments and became U+FFFD twice — the bytes are
                 // DESTROYED at that point, so nothing downstream can repair it. It shows up as
-                // mojibake in non-ASCII callsigns and remarks (Chinese, already seen in the
-                // field). A decoder carried across reads keeps the split bytes pending until
+                // mojibake in non-ASCII callsigns and remarks (for example CJK text).
+                // A decoder carried across reads keeps the split bytes pending until
                 // the rest of the character arrives. The <event> framing below is unchanged —
                 // it was already correct about partial and multiple events per read.
                 CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
@@ -272,15 +279,17 @@ public class TakClient extends Thread {
         }
 
         AppLog.d(TAG, "Connecting via TLS to " + serverAddress + ":" + port);
+        // try-with-resources: a wrong password makes load() throw, and the file stayed open.
+        // The reconnect loop then left one more open file every 5 s for as long as it ran.
         KeyStore trustStore = KeyStore.getInstance("PKCS12");
-        FileInputStream trustIs = new FileInputStream(trustStorePath);
-        trustStore.load(trustIs, trustStorePassword.toCharArray());
-        trustIs.close();
+        try (FileInputStream trustIs = new FileInputStream(trustStorePath)) {
+            trustStore.load(trustIs, trustStorePassword.toCharArray());
+        }
 
         KeyStore clientStore = KeyStore.getInstance("PKCS12");
-        FileInputStream clientIs = new FileInputStream(clientCertPath);
-        clientStore.load(clientIs, clientCertPassword.toCharArray());
-        clientIs.close();
+        try (FileInputStream clientIs = new FileInputStream(clientCertPath)) {
+            clientStore.load(clientIs, clientCertPassword.toCharArray());
+        }
 
         TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         tmf.init(trustStore);
@@ -288,7 +297,7 @@ public class TakClient extends Thread {
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         kmf.init(clientStore, clientCertPassword.toCharArray());
 
-        SSLContext sslContext = SSLContext.getInstance("TLSv1.3");
+        SSLContext sslContext = newTlsContext();
         sslContext.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
 
         SSLSocketFactory factory = sslContext.getSocketFactory();
@@ -303,6 +312,24 @@ public class TakClient extends Thread {
                 new OutputStreamWriter(sslSocket.getOutputStream(), StandardCharsets.UTF_8)), true);
         mInputStream = sslSocket.getInputStream();
         AppLog.d(TAG, "Connected to " + serverAddress + ":" + port);
+    }
+
+    /**
+     * The TLS context for the CoT stream and the Mission API. TLS 1.3 where the device has it,
+     * else TLS 1.2.
+     *
+     * ⚠ ANDROID 7 HAS NO "TLSv1.3" CONTEXT. {@code SSLContext.getInstance("TLSv1.3")} throws
+     * NoSuchAlgorithmException there (before Android 10), and the sign-in failed with no
+     * connection attempt. The "TLSv1.3" context on Android 10 and later also accepts a TLS 1.2
+     * server, thus a device that has it gets the same context as before this change.
+     */
+    static SSLContext newTlsContext() throws NoSuchAlgorithmException {
+        try {
+            return SSLContext.getInstance("TLSv1.3");
+        } catch (NoSuchAlgorithmException e) {
+            AppLog.i(TAG, "TLS 1.3 is not available on this device: using TLS 1.2");
+            return SSLContext.getInstance("TLSv1.2");
+        }
     }
 
     private void closeConnection() { closeConnection(true); }

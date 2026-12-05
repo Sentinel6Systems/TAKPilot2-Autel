@@ -49,6 +49,10 @@
                 android:id="@+id/pfRailMapData"
                 style="@style/pfRailItem"
                 android:text="Map Data" />
+            <TextView
+                android:id="@+id/pfRailAirData"
+                style="@style/pfRailItem"
+                android:text="AirData" />
             <View
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
@@ -163,8 +167,8 @@
 
         <!-- Live range check. The aircraft rejects out-of-range values with "The command
              parameters are out of range" and KEEPS ITS OLD SETTING, which used to happen
-             silently: a pilot once had 50 ft entered here while the aircraft was
-             actually flying a 151 ft RTH. This line reads the aircraft's own accepted range
+             silently: the value entered here and the RTH the aircraft actually flies
+             could differ. This line reads the aircraft's own accepted range
              (FlyControllerParameterRangeManager) and says so before takeoff. -->
         <TextView
             android:id="@+id/limitRangeStatus"
@@ -806,7 +810,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="The flight screen shows the FAA altitude ceiling at your position. Download the data on Wi-Fi before you go.\n\n⚠ This is advice only. It is NOT an authorization to fly, and it does not change the max altitude of the aircraft."
+            android:text="The flight screen shows the FAA altitude ceiling at your position. Download the data on Wi-Fi before you go.\n\nThis is information from the FAA. It does not change the max altitude of the aircraft."
             android:textColor="@color/tp_text_tertiary"
             android:textSize="12sp"
             android:paddingBottom="10dp" />
@@ -1088,6 +1092,42 @@
 
              The rule is tp_border like every other section's: tp_hud_outline is
              the HUD's black edge and is black on this ground. -->
+        </LinearLayout>
+
+        <!-- THE AIRDATA GROUP. The lock is in the title row, as in the
+             TAK and Video groups. The rows are in panel_airdata.xml. -->
+        <LinearLayout
+            android:id="@+id/pfTabAirData"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingTop="16dp"
+            android:paddingBottom="16dp">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="AirData"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+            <CheckBox
+                android:id="@+id/airdataLockConfig"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:buttonTint="@color/tp_accent"
+                android:text="Lock configuration"
+                android:textColor="@color/tp_text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <include layout="@layout/panel_airdata" />
         </LinearLayout>
 
         <LinearLayout

@@ -60,10 +60,19 @@ public class TestApplication extends Application {
         // ORDER MATTERS HERE. AppLog first so the suppression result is captured, then Explorer
         // suppression, then the heavier SDK log setup — NOT the other way round.
         AppLog.init(this);
+        // Read-only: which controller this is (aircraft library survey). See LinkSurvey.
+        com.autel.sdksample.tak.LinkSurvey.INSTANCE.logController(this);
         settleAppMode();
-        // Flight path recording. Init only arms the worker thread; nothing is
-        // written until the bridge reports the aircraft airborne.
-        com.autel.sdksample.tak.FlightPathLogger.init(this);
+        // The flight log. Init starts its thread and completes a file that a crash
+        // left open. Nothing is written until the bridge reports that the motors run.
+        com.taklite.flightlog.FlightLog.init(this);
+        // The upload of the flight logs to AirData. With an empty key the feature
+        // is not in this build and the call does nothing more. It subscribes to nothing: the
+        // two functions read values that the application has.
+        com.taklite.flightlog.FlightLogUploader.init(this, BuildConfig.AIRDATA_APP_KEY,
+                "TAKPilot2-Autel", BuildConfig.VERSION_NAME,
+                () -> com.autel.sdksample.tak.NetworkStatus.INSTANCE.hasInternet(this),
+                () -> com.autel.sdksample.tak.TakBridgeHolder.INSTANCE.motorsOn());
         // Data Sync membership: restores the joined feed and resumes its poll. Without this call
         // nothing set the manager's context, so a join was never saved and was lost on every
         // restart. Touches no SDK.
@@ -76,16 +85,16 @@ public class TestApplication extends Application {
         com.autel.sdksample.tak.ArSettings.INSTANCE.loadAimOffsets(this);
 
         // Start the Autel Explorer watchdog. Explorer is a system app that starts ITSELF and
-        // seizes the aircraft USB link; it has killed a live flight with the pilot never
+        // seizes the aircraft USB link; it can take the link in flight without the pilot ever
         // having opened it. The watchdog kills its background process on launch, on its USB
         // broadcasts, and on a low-frequency poll — a no-permanent-change mitigation, proven on
-        // hardware. (This replaced the earlier device-owner design, which required a
-        // forbidden permanent change to the controller.) See ExplorerWatchdog.
+        // hardware. (This replaced an earlier device-owner design, which required a
+        // permanent change to the controller, which this app does not make.) See ExplorerWatchdog.
         com.autel.sdksample.tak.ExplorerWatchdog.INSTANCE.onAppStart(this);
         // The stream path this process will publish under, once. This is also where the
         // per-process token is made when the random path is on — see StreamPath.
         com.autel.sdksample.tak.StreamPath.INSTANCE.logSessionPath(this);
-        // What the application does when an Emergency Broadcast starts, renews or ends — the
+        // What the application does when a Broadcast Override starts, renews or ends — the
         // flight-record line. Here, not on a screen, so it runs whichever screen is open, or
         // none. See EmergencyBroadcastPolicy.
         com.autel.sdksample.tak.EmergencyBroadcastPolicy.install(this);
@@ -123,12 +132,15 @@ public class TestApplication extends Application {
         Autel.init(this, config, new CallbackWithNoParam() {
             @Override
             public void onSuccess() {
-                Log.v(TAG, "checkAppKeyValidate onSuccess");
+                // In the app log, not logcat only: the survey must show whether the SDK started on
+                // a controller nobody can attach adb to.
+                AppLog.i(TAG, "survey: SDK app key accepted");
             }
 
             @Override
             public void onFailure(AutelError error) {
-                Log.v(TAG, "checkAppKeyValidate " + error.getDescription());
+                AppLog.w(TAG, "survey: SDK app key NOT accepted: "
+                        + (error == null ? "no reason" : error.getDescription()));
             }
         });
 

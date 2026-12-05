@@ -137,6 +137,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Answers the launcher's power-on intent and opens TAKPilot2, so the controller does
+             not show Autel Explorer at power-on. Do not rename it: Android stores the pilot's
+             answer by this name. See HomeScreenAtPowerOnActivity. -->
+        <activity
+            android:name=".tak.HomeScreenAtPowerOnActivity"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.APP_AUTEL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".tak.FlightActivity"
             android:screenOrientation="landscape"
             android:configChanges="orientation|keyboardHidden|screenSize"

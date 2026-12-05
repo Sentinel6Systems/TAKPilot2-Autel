@@ -138,11 +138,11 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
     private val connectionObserver: (Boolean) -> Unit = { connected ->
         if (connected) {
             // ⚠ THE HARDWARE BUTTONS ARM HERE, AND onResume IS NOT ENOUGH ON ITS OWN
-            // (measured in flight). See installHardwareButtonListener: it needs a
+            // (measured). See installHardwareButtonListener: it needs a
             // remote controller and there is none until the aircraft connects, which on a cold
-            // start is LONG after this screen opens — 21 seconds in the measured case. The
+            // start can be LONG after this screen opens. The
             // onResume call then returned silently and nothing asked again, so the zoom rocker,
-            // C1 and C2 were all dead for 2 min 55 s. Arming is idempotent; a second arm
+            // C1 and C2 stayed dead until something re-ran onResume. Arming is idempotent; a second arm
             // replaces our own listener with our own.
             installHardwareButtonListener()
             // DELAYED, for the same not-ready window the other at-connect calls hit: the
@@ -438,14 +438,14 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             // can never start one in BASIC whatever the view state.
             val tm = TakManager.getInstance()
             if (!AppMode.emergencyBroadcastAllowed(modePrefs()) || !tm.isEmergencyBroadcastActive()) {
-                AppLog.i(TAG, "tap: Emergency Broadcast notice — nothing running, not started")
+                AppLog.i(TAG, "tap: Broadcast Override notice — nothing running, not started")
                 return@setOnClickListener
             }
-            AppLog.i(TAG, "tap: Emergency Broadcast notice — renew")
+            AppLog.i(TAG, "tap: Broadcast Override notice — renew")
             tm.startOrRenewEmergencyBroadcast()
         }
         emergencyBroadcastBanner.setOnLongClickListener {
-            AppLog.i(TAG, "touch-and-hold: Emergency Broadcast notice — stop")
+            AppLog.i(TAG, "touch-and-hold: Broadcast Override notice — stop")
             TakManager.getInstance().cancelEmergencyBroadcast()
             true
         }
@@ -637,8 +637,8 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             true
         }
         // Exterior LEDs. This slot is not a video re-sync button: the video is stable on
-        // this airframe, and going dark at night is an operational requirement for a public-safety
-        // aircraft — crews get shot at when the aircraft advertises its position.
+        // this airframe, and going dark at night is an operational requirement for some
+        // public-safety missions.
         //
         // The button reports the AIRCRAFT's state, never our request. See AutelLights for what
         // this does and does not cover; it darkens the navigation LEDs, which is not the same
@@ -912,13 +912,13 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      * Registered per-screen rather than globally: it is dropped in onPause so the button cannot
      * place markers from the home screen or with the app in the background.
      *
-     * ⚠ **CALLED FROM onResume AND FROM [connectionObserver], AND IT NEEDS BOTH** (measured in
-     * flight). There is no remote controller until the aircraft connects. On a cold
-     * start the flight screen is open long before that — 21 seconds in the measured case — so
+     * ⚠ **CALLED FROM onResume AND FROM [connectionObserver], AND IT NEEDS BOTH** (measured).
+     * There is no remote controller until the aircraft connects. On a cold
+     * start the flight screen can be open long before that, so
      * the onResume call found nothing, and for as long as nothing asked again EVERY hardware
-     * button was dead: the zoom rocker, C1, C2, and the shutter's own event. It lasted 2 min
-     * 55 s and ended only because the pilot started the video stream: the screen-capture consent
-     * dialog paused the activity, and coming back re-ran onResume with the aircraft now present.
+     * button was dead: the zoom rocker, C1, C2, and the shutter's own event. Only something that
+     * paused the activity (for example the screen-capture consent dialog) and so re-ran
+     * onResume with the aircraft present would end it.
      *
      * ⚠ **AND IT SAYS SO WHEN IT CANNOT ARM.** The old `?: return` was silent, which is why a
      * dead rocker looked like a broken rocker rather than a listener that was never installed.
@@ -1009,9 +1009,9 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
                             // ONLY CHANGES THE MODE. IT DOES NOT RECORD** (confirmed
                             // in the log):
                             //
-                            //   14:03:06  START_VIDEO   <- no RECORD_START follows
-                            //   14:03:10  START_VIDEO
-                            //   14:03:10  RECORD_START  <- 97 ms later
+                            //   t+0 s     START_VIDEO   <- no RECORD_START follows
+                            //   t+4 s     START_VIDEO
+                            //   t+4 s     RECORD_START  <- 97 ms later
                             //
                             // This is the SAME firmware behaviour onRecordToggleTapped works
                             // around with MODE_SWITCH_SETTLE_MS — the camera acknowledges a mode
@@ -1251,7 +1251,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             }
             lastVideoChannelDown = videoChannelDown
         }
-        // Emergency Broadcast countdown — the listener paints on start/stop; this
+        // Broadcast Override countdown — the listener paints on start/stop; this
         // keeps the banner's mm:ss moving while it is active, on the same tick as everything
         // else on this screen. It repaints the whole line, not just the clock: the NO VIDEO
         // STREAM state is decided there, so the notice follows the stream and not the button.
@@ -1293,8 +1293,8 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // Saved" branch below. This order stays because a CONFIRMED capture can still be
         // followed by a real failure, and the pilot must be told the worse of the two.
         //
-        // The fault both guards exist to stop, measured: two stills were
-        // never written and the pilot was told both were saved.
+        // The fault both guards exist to stop: a still that was never written must not be
+        // reported as saved.
         if (AutelProductHolder.photoFailedFlag) {
             AutelProductHolder.photoFailedFlag = false
             AutelProductHolder.photoTakenFlag = false
@@ -1457,6 +1457,14 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             aircraftMarker = this
         }
         mk.position = pos
+        // THE AIRCRAFT IS ALWAYS THE TOP MARKER (design decision). osmdroid draws the
+        // overlays in list order, and the home marker, a team marker or a dropped marker that
+        // is made after the chevron went above it: the chevron was "lost" below them. The
+        // check is one list read for each tick; the list changes only when a marker was added.
+        if (map.overlays.lastOrNull() !== mk) {
+            map.overlays.remove(mk)
+            map.overlays.add(mk)
+        }
         // UNVERIFIED SIGN. osmdroid applies the marker's bearing to the canvas as -mBearing,
         // so this double negation should turn the chevron clockwise with increasing heading —
         // correct for compass heading. Traced in the 6.1.14 bytecode, never watched turning:
@@ -1621,9 +1629,9 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             if (projectionRequestedForEmergency &&
                 TakManager.getInstance().isEmergencyBroadcastActive()
             ) {
-                AppLog.w(TAG, "Emergency Broadcast cancelled — screen capture was refused")
+                AppLog.w(TAG, "Broadcast Override cancelled — screen capture was refused")
                 TakManager.getInstance().cancelEmergencyBroadcast()
-                showNotice("Screen capture refused — Emergency Broadcast stopped", refused = true)
+                showNotice("Screen capture refused — Broadcast Override stopped", refused = true)
             } else {
                 toast("You did not allow screen capture. The stream did not start.")
             }
@@ -1993,7 +2001,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      *
      *  ON by default every time the flight screen opens (design decision). The argument for OFF
      *  is that an overlay drawn over the video should be switched on deliberately rather than
-     *  inherited; in practice the overlay is wanted on nearly every sortie, and starting each
+     *  inherited; in practice the overlay is wanted on nearly every flight, and starting each
      *  one by reaching for this button is the greater nuisance.
      *
      *  The accuracy limit is stated in the AR options dialog and the Field Guide. A pilot can
@@ -2514,10 +2522,10 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      * camera is actually doing" is WRONG — the camera does not reject it. It accepts the call,
      * returns success, and does nothing.
      *
-     * The proof is the app's own frame measurements. Mid-recording, eight VISIBLE/IR toggles
-     * over 22 seconds all logged `setDisplayMode: OK` and the incoming video never once changed
-     * shape — it stayed 1920x1080. Five seconds after RECORD_STOP the same button gave
-     * `video frame size 640x512` 13 ms later, which is the thermal sensor's native size.
+     * The proof is the app's own frame measurements. Mid-recording, VISIBLE/IR toggles
+     * all logged `setDisplayMode: OK` and the incoming video never once changed
+     * shape — it stayed 1920x1080. After RECORD_STOP the same button gave
+     * `video frame size 640x512` within milliseconds, which is the thermal sensor's native size.
      *
      * Believing the OK makes this application letterbox its own VISIBLE picture by applying
      * the thermal FIT rule. Worse, and the real reason this is
@@ -2693,7 +2701,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      *
      * ⚠ **THE WRITE IS THROTTLED DURING THE DRAG AND COMMITTED ON THE LIFT.** A stroke of the
      * thumb crosses twenty steps; twenty writes to the camera in half a second is the shape of
-     * a keystroke burst that has crashed an aircraft, even though this is the
+     * a write burst that the SDK does not tolerate well, even though this is the
      * camera's channel and not the fly-controller's. So the drag sends at most one write per
      * [BLEND_WRITE_MS], the pilot sees the picture move as they go, and the lift sends the
      * final value and STORES it. Only the lift is stored: a value the thumb passed over on the
@@ -3067,7 +3075,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      *
      * A pilot must be able to change the scope of this aircraft IN FLIGHT. Pre-Flight can do it,
      * but going there stops the video to the team, which is the wrong thing to do in the middle
-     * of a sortie.
+     * of a flight.
      *
      * THE SERVER HOLDS THE STATE. This screen reads it, writes to it and follows it. It is not
      * the control — an administrator can change the same thing from TAK Portal, and the rows
@@ -3251,7 +3259,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
 
         // ⚠ EXPLICIT, NOT INHERITED. These rows are WRITABLE and change the shared Elevated
         // account's activebits. Hidden in Basic only because the split happens to be gone would
-        // be the same inherited gating the Emergency Broadcast row rejects: a stray split in Basic
+        // be the same inherited gating the Broadcast Override row rejects: a stray split in Basic
         // would put live account-wide controls in front of a pilot over video.
         if (AppMode.elevatedAccountAllowed(modePrefs()) &&
             TakManager.getInstance().isVideoChannelConfigured()
@@ -3276,7 +3284,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             .setView(view)
             .setNegativeButton("Close", null)
             // Unlock HERE. Going to Pre-Flight for it defeats the point of this dialog.
-            // In Basic there is no password, so no ellipsis: "…" promises a further step that
+            // In Basic there is no confirmation, so no ellipsis: "…" promises a further step that
             // never comes.
             .apply {
                 if (locked) setNeutralButton(
@@ -3287,7 +3295,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             }
             .create()
         dialog.show()
-        // Set after show() so the dialog does NOT close when the password prompt opens over it.
+        // Set after show() so the dialog does NOT close when the confirmation opens over it.
         if (locked) {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                 promptChannelUnlock {
@@ -3545,7 +3553,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
     private val hideNotice = Runnable { fpvNotice.visibility = View.GONE }
 
     /**
-     * Told by [TakManager] whenever the Emergency Broadcast override starts, renews or ends.
+     * Told by [TakManager] whenever the Broadcast Override override starts, renews or ends.
      * This screen only PAINTS. The flight-record line belongs to
      * [EmergencyBroadcastPolicy], installed at application start so they run whichever screen
      * is open, or none.
@@ -3575,8 +3583,8 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // ⚠ **THE NOTICE MUST NOT CLAIM VIDEO THAT IS NOT GOING OUT.** The override only
         // decides which CONNECTIONS may carry the video url; it cannot conjure a url. With
         // nothing streaming, not one channel gets a link — while a naive notice says "video on
-        // all channels". Seen in flight: LIVE stopped and restarted inside a broadcast,
-        // and for 5 s the notice claimed video with none going out.
+        // all channels". If LIVE stops and restarts inside a broadcast, such a notice
+        // claims video with none going out.
         //
         // Starting a broadcast starts the stream too (see wireEmergencyBroadcastRow); this
         // line is the BACKSTOP for the cases that cannot cover: the pilot stops LIVE, the
@@ -3588,9 +3596,9 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // url is published and no channel gets a link.
         val streaming = VideoStreamerHolder.isRunning && TakBridgeHolder.videoUrlOrNull() != null
         emergencyBroadcastBanner.text = if (streaming) {
-            "EMERGENCY BROADCAST — video on all channels — ${remainingText(expiresAtEpochMs)}"
+            "BROADCAST OVERRIDE — Video on All Channels — ${remainingText(expiresAtEpochMs)}"
         } else {
-            "EMERGENCY BROADCAST — NO VIDEO STREAM — ${remainingText(expiresAtEpochMs)}"
+            "BROADCAST OVERRIDE — NO VIDEO STREAM — ${remainingText(expiresAtEpochMs)}"
         }
         emergencyBroadcastBanner.setTextColor(androidx.core.content.ContextCompat.getColor(
             applicationContext,
@@ -3605,21 +3613,21 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
     }
 
     /**
-     * The Emergency Broadcast rows of the LIVE long-press menu. Shown only when an
+     * The Broadcast Override rows of the LIVE long-press menu. Shown only when an
      * Elevated account (video channel) is configured — with no split there is nothing to
      * override. No confirm step (design decision): the long-press and a button that says
      * what it does are the friction. While one runs, the flight-screen notice is the control
      * (tap renews, touch-and-hold stops), and the same two actions are offered here.
      */
     /**
-     * True while a screen-capture consent request was raised BY an Emergency Broadcast rather
+     * True while a screen-capture consent request was raised BY a Broadcast Override rather
      * than by the LIVE pill. A denial on that path has to take the override back down with it —
      * see [onActivityResult].
      */
     private var projectionRequestedForEmergency = false
 
     /**
-     * Makes sure a stream is running, or on its way, before an Emergency Broadcast starts.
+     * Makes sure a stream is running, or on its way, before a Broadcast Override starts.
      *
      * @return true if the broadcast may start. False means it must NOT: the pilot has been told
      * why, and starting a 15-minute authorisation that can never advertise anything is exactly
@@ -3630,7 +3638,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // With the active server's TAK advertisement Off, no url can reach any channel, so the
         // broadcast would authorise nothing.
         if (!p.getBoolean("video_adv_on", true)) {
-            AppLog.w(TAG, "Emergency Broadcast refused — the TAK advertisement is Off")
+            AppLog.w(TAG, "Broadcast Override refused — the TAK advertisement is Off")
             showNotice("The TAK advertisement is Off in Video Servers", refused = true)
             return false
         }
@@ -3643,7 +3651,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         if ((p.getString("video_host", "") ?: "").isEmpty() ||
             (p.getString("video_streamid", "") ?: "").isEmpty()
         ) {
-            AppLog.w(TAG, "Emergency Broadcast refused — video server not configured")
+            AppLog.w(TAG, "Broadcast Override refused — video server not configured")
             showNotice("Set up the video server in Pre-Flight Setup first", refused = true)
             return false
         }
@@ -3652,7 +3660,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // button in an incident; the override is an AUTHORISATION and does not have to wait on
         // a socket. The core reads the url at every send, so the link starts going out the
         // moment the stream has one — and until then the notice says NO VIDEO STREAM.
-        AppLog.i(TAG, "Emergency Broadcast — starting the screen stream with it")
+        AppLog.i(TAG, "Broadcast Override — starting the screen stream with it")
         projectionRequestedForEmergency = true
         val mpm = getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE)
             as android.media.projection.MediaProjectionManager
@@ -3673,18 +3681,18 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         val stop = view.findViewById<android.widget.Button>(R.id.videoEmergencyStopButton)
         val active = tm.isEmergencyBroadcastActive()
         caption.text = if (active) {
-            "Emergency Broadcast is running — ${remainingText(tm.emergencyBroadcastExpiresAtEpochMs())} left."
+            "Broadcast Override is running — ${remainingText(tm.emergencyBroadcastExpiresAtEpochMs())} left."
         } else {
-            "Emergency Broadcast: every channel gets the aircraft's video link for 15 minutes. " +
+            "Broadcast Override: every channel gets the aircraft's video link for 15 minutes. " +
                 "It starts the video stream if it is not running. The aircraft marker carries " +
                 "the link, so the aircraft must be reporting its position."
         }
-        start.text = if (active) "Renew for 15 min" else "Start Emergency Broadcast (15 min)"
+        start.text = if (active) "Renew for 15 min" else "Start Broadcast Override (15 min)"
         caption.visibility = View.VISIBLE
         start.visibility = View.VISIBLE
         stop.visibility = if (active) View.VISIBLE else View.GONE
         start.setOnClickListener {
-            AppLog.i(TAG, "LIVE menu: Emergency Broadcast ${if (active) "renew" else "start"}")
+            AppLog.i(TAG, "LIVE menu: Broadcast Override ${if (active) "renew" else "start"}")
             // ⚠ A BROADCAST WITHOUT A STREAM ADVERTISES NOTHING.
             // Starting one therefore starts the stream. A renew does not — a running broadcast
             // already has whatever stream it has, and re-requesting a projection mid-incident
@@ -3700,7 +3708,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
             dialog.dismiss()
         }
         stop.setOnClickListener {
-            AppLog.i(TAG, "LIVE menu: Emergency Broadcast stop")
+            AppLog.i(TAG, "LIVE menu: Broadcast Override stop")
             tm.cancelEmergencyBroadcast()
             dialog.dismiss()
         }
@@ -3782,9 +3790,8 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
     /**
      * RTH altitude, as reported BY THE AIRCRAFT.
      *
-     * Never the Pre-Flight value. Two sorties have been flown believing RTH was
-     * set to 50 ft: the write had been rejected as out-of-range, the aircraft kept a different
-     * value, and nothing anywhere said so. Echoing the requested number on the flight screen
+     * Never the Pre-Flight value. An RTH write can be rejected as out-of-range: the aircraft
+     * keeps a different value, and nothing anywhere says so. Echoing the requested number on the flight screen
      * would have reproduced that failure in the one place it matters most.
      *
      * Grey "RTH --" until the aircraft answers. Unknown must look unknown.
@@ -3905,9 +3912,9 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      * ⚠ **THE CAMERA RESETS THE ZOOM TO 1x WHEN IT CHANGES MEDIA MODE** (measured in
      * flight):
      *
-     *     16:27:12.688  zoomScaleRaw=300 focal=1.42 mode=VIDEO
-     *     16:27:15.938  controller button event: TAKEN_PHOTO
-     *     16:27:16.198  zoomScaleRaw=100 focal=0.47 mode=SINGLE
+     *     t+0.000 s  zoomScaleRaw=300 focal=1.42 mode=VIDEO
+     *     t+3.250 s  controller button event: TAKEN_PHOTO
+     *     t+3.510 s  zoomScaleRaw=100 focal=0.47 mode=SINGLE
      *
      * The focal length moves with it, so the picture really does go wide — it is not a
      * reporting artefact. And the camera reports the reset honestly, which is what makes
@@ -3933,10 +3940,10 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      * The shutter fires, the camera drops to 1x, and this restores a second or so
      * later — so the STILL on the card is taken wide while the live view comes back zoomed:
      *
-     *     16:55:08.006  TAKEN_PHOTO
-     *     16:55:08.191  zoomScaleRaw=100 mode=SINGLE
-     *     16:55:09.439  zoomScaleRaw=200 mode=SINGLE   <- our restore
-     *     16:55:10.084  PHOTO_TAKEN_DONE (MAX_0106.JPG)
+     *     t+0.000 s  TAKEN_PHOTO
+     *     t+0.185 s  zoomScaleRaw=100 mode=SINGLE
+     *     t+1.433 s  zoomScaleRaw=200 mode=SINGLE   <- our restore
+     *     t+2.078 s  PHOTO_TAKEN_DONE (MAX_0001.JPG)
      *
      * It does not matter, because this is DIGITAL zoom — a crop of the same sensor read. The
      * wide frame contains everything the zoomed one would and more, and it can be cropped
@@ -4003,7 +4010,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
 
     /**
      * BVLOS antenna aim: the controller's antennas are directional,
-     * and during authorized BVLOS work the pilot cannot see the aircraft to face it.
+     * and beyond visual line of sight the pilot cannot see the aircraft to face it.
      *
      * The bearing is CONTROLLER→AIRCRAFT from the pilot's own GPS fix — home point would
      * be wrong the moment the pilot walks. The bottom-centre arc ([AntennaAimView]) carries
@@ -4077,13 +4084,14 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         // pilot unable to tell "no ceiling data loaded" from "this build has no FAA feature" —
         // a blank space says nothing. Dashes in the slot the ceiling would occupy say the
         // number is unknown.
-        if (!UasfmIndex.hasCoverage(this)) {
+        // An area with airspace class data and no grid cell at all is still FAA data.
+        if (!UasfmIndex.hasCoverage(this) && !AirspaceIndex.hasClassData(this)) {
             showFaaUnknown()
             return
         }
         if (hud == null || !hud.hasFix) {
             fpvFaaCeiling.visibility = View.VISIBLE
-            fpvFaaCeiling.text = "FAA — no fix"
+            fpvFaaCeiling.text = "FAA — Waiting for Aircraft GPS"
             fpvFaaCeiling.setTextColor(androidx.core.content.ContextCompat.getColor(applicationContext, R.color.tp_text_secondary))
             return
         }
@@ -4106,23 +4114,16 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
         val ceiling = cachedFaaCeilingFt
         fpvFaaCeiling.visibility = View.VISIBLE
         when {
-            // "AGL" spelled out because the readout above shows MSL, and a bare "FAA 200 ft"
-            // next to "413 ft MSL" invites reading the ceiling as an MSL figure.
-            ceiling != null -> {
-                fpvFaaCeiling.text = "FAA $ceiling ft AGL$approx"
-                fpvFaaCeiling.setTextColor(
-                    if (aglFt > ceiling) androidx.core.content.ContextCompat.getColor(applicationContext, R.color.tp_btn_danger_dialog) else Color.WHITE
-                )
-            }
-            // Inside what was downloaded but in no cell: the FAA publishes no facility map here,
-            // which means uncontrolled airspace and the plain Part 107 ceiling. Grey + labelled
-            // so it never reads as "the facility map says 400".
-            cachedFaaWithinDownloadedArea -> {
-                val part107 = UasfmIndex.PART_107_DEFAULT_CEILING_FT
-                fpvFaaCeiling.text = "Class G · $part107 ft AGL$approx"
-                fpvFaaCeiling.setTextColor(
-                    if (aglFt > part107) androidx.core.content.ContextCompat.getColor(applicationContext, R.color.tp_btn_danger_dialog) else androidx.core.content.ContextCompat.getColor(applicationContext, R.color.tp_text_secondary)
-                )
+            // In a grid cell, or inside what was downloaded with no cell: ONE FORMAT,
+            // `Class - SEG - Grid` (design decision), from CeilingBands through the one
+            // lookup, AirspaceCard. "AGL" is on the height because the readout above shows
+            // MSL. A missing cell does not prove uncontrolled airspace: the FAA class polygons
+            // give the class.
+            ceiling != null || cachedFaaWithinDownloadedArea -> {
+                // The line follows the height of the aircraft under a Class B, C or D shelf.
+                AirspaceCard.paintFlightLine(
+                    fpvFaaCeiling, hud.lat, hud.lon, aglFt,
+                    agl.mslMeters?.let { Units.metersToFeet(it) }, approx)
             }
             // Outside the downloaded box entirely — we genuinely do not know. Shown identically
             // to "nothing downloaded" (design decision). Flying OUT of coverage is more
@@ -4154,7 +4155,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      */
     /**
      * One row of the marker list. Markers this pilot dropped and markers the team shared appear
-     * TOGETHER (design decision) — a pilot looking for "the marker by the north gate" does
+     * TOGETHER (design decision) — a pilot looking for "the marker by a gate" does
      * not care who placed it, and a list that showed only their own would make the shared ones
      * look absent when they were on the map the whole time.
      *
@@ -4363,6 +4364,9 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
     }
 
     private fun onMoveMarkerTapped(pin: TakDropMarkers.PinInfo) {
+        // The same gate as each drop route: a move puts the marker at the look point too, and
+        // must not be a way around an aim that a new marker would be refused for.
+        if (aimTooPoorToDrop()) { refuseDropForAim(); return }
         val look = TakBridgeHolder.lookPoint()
         if (look == null) {
             AppLog.w(TAG, "marker move refused — no look-point")
@@ -4641,7 +4645,7 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
          *    laterally.
          *
          *    ⚠ **HOME LEAVES THE MAP BEFORE THE AIRCRAFT REACHES ITS DISTANCE LIMIT.** The
-         *    max-distance limit is 1600 ft (488 m) and this view holds ~293 m. A zoom of 13
+         *    max-distance limit can be, for example, 1600 ft and this view holds ~293 m. A zoom of 13
          *    would avoid that. It is accepted, because DOUBLE-TAPPING THE
          *    MAP doubles both dimensions — an expanded WIDE covers ~1172 x 1562 m, so home is
          *    back on the map to ~586 m, past the limit. That is the trade: the compact view is
@@ -4760,14 +4764,13 @@ class FlightActivity : AppCompatActivity(), TakDropMarkers.Ui {
      * running, or move the home point.
      *
      * ⚠ **THE AIRCRAFT CAN RETURN HOME ON ITS OWN AND THIS APPLICATION COULD NOT STOP IT.**
-     * On a long mission an aircraft went home for a reason the pilot could not see, and the
-     * pilot could only fight it on the sticks. `AutelFlyController.cancelReturn` is on the
+     * An aircraft can go home for a reason the pilot cannot see, and without this the
+     * pilot can only fight it on the sticks. `AutelFlyController.cancelReturn` is on the
      * interface — found by sweeping the aar rather than trusting a "the SDK cannot do this"
      * conclusion.
      *
-     * ⚠ **CANCEL IS ALSO HOW THE PILOT GETS THE STICKS BACK.** The same mission reported that
-     * fine adjustments were refused during a return but worked once the aircraft was descending
-     * on its own. That is the airframe ignoring stick on the return leg and it is not ours to
+     * ⚠ **CANCEL IS ALSO HOW THE PILOT GETS THE STICKS BACK.** Fine stick adjustments are
+     * refused during a return but work once the aircraft is descending on its own. That is the airframe ignoring stick on the return leg and it is not ours to
      * change — but ending the return ends that.
      *
      * ⚠ **THERE IS NO CANCEL LANDING.** It was tried beside Cancel Return

@@ -97,6 +97,11 @@
          identical. -->
     <color name="tp_state_unknown">#FFB74D</color>
     <color name="tp_state_go_soft">#CCFFCC</color>  <!-- pale confirmation text (debug) -->
+    <!-- THE YELLOW BAND of the FAA ceiling on the ENTER FLIGHT card (151 to 250 ft; design
+         decision). The red, orange and green bands use the state
+         tokens. Yellow had no token: tp_state_unknown and tp_text_warn are ambers and read as
+         the orange band. -->
+    <color name="tp_band_yellow">#FFEB3B</color>
 
     <!-- Effects -->
     <color name="tp_shadow">#CC000000</color>       <!-- HUD text drop-shadow -->
@@ -154,8 +159,8 @@
          panels. -->
     <color name="tp_hud_toggle_active">#E53935</color>
     <color name="tp_hud_toggle_reconnect">#FFB74D</color>
-    <!-- NOT free to re-tune: it matches the magenta the ADS-B gateway tags its own tracks
-         with, so the marker and the gateway's tracks read as the same thing. This token once
+    <!-- NOT free to re-tune: it matches a common magenta for aircraft tracks, so the
+         marker and those tracks read as the same thing. This token once
          said #E91E63 while no code used it; the drawn colour was always #FF00FF. -->
     <color name="tp_ar_aircraft">#FF00FF</color>
 
@@ -185,7 +190,7 @@
     <color name="tp_pill_live_fill">#4DE53935</color>
     <color name="tp_pill_sync_fill">#4DFFB74D</color>
 
-    <!-- Emergency Broadcast — the text of the running notice at the top of the flight
+    <!-- Broadcast Override — the text of the running notice at the top of the flight
          screen (the pilot-operated override that pushes video to every TAK channel for a bounded
          window). Deliberately its OWN hue, not a reuse of red (LIVE: "going out to the team"),
          amber (caution/retrying) or green (connected/on): a distinct, recorded override, not a

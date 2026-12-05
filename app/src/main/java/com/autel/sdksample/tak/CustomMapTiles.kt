@@ -440,11 +440,20 @@ object CustomMapTiles {
                 else -> {
                     // A temporary file first, then the name: a download that is stopped must
                     // not leave half a picture where the map engine will read it.
-                    f.parentFile?.mkdirs()
+                    // ⚠ A WRITE THAT FAILS IS COUNTED AS FAILED. A full controller made the write
+                    // throw out of this task, the tile was counted nowhere, and the screen said
+                    // "The download is complete." The part file goes with it.
                     val tmp = File(f.path + ".part")
-                    tmp.writeBytes(body)
-                    if (tmp.renameTo(f)) saved.incrementAndGet() else failed.incrementAndGet()
-                    if (bytes.addAndGet(body.size.toLong()) >= LIMIT_BYTES) atLimit.set(true)
+                    val ok = try {
+                        f.parentFile?.mkdirs()
+                        tmp.writeBytes(body)
+                        tmp.renameTo(f)
+                    } catch (t: Throwable) {
+                        AppLog.w(TAG, "a map file could not be written: ${t.message}")
+                        false
+                    }
+                    if (ok) saved.incrementAndGet() else { tmp.delete(); failed.incrementAndGet() }
+                    if (ok && bytes.addAndGet(body.size.toLong()) >= LIMIT_BYTES) atLimit.set(true)
                 }
             }
             val n = done.incrementAndGet()
@@ -481,7 +490,13 @@ object CustomMapTiles {
     /** Marks "the server has no such tile". Compared by identity. */
     private val EMPTY = ByteArray(0)
 
-    /** The tile, [EMPTY] when the server has none, null when the request failed. */
+    /**
+     * The tile, [EMPTY] when the server has none, null when the request failed.
+     *
+     * ⚠ A 200 THAT IS NOT A PICTURE IS A FAILURE. A Wi-Fi login page answers every address
+     * with 200 and its own HTML; saved as tiles, the area was listed as complete and the map
+     * was blank with no network.
+     */
     private fun fetchOrMissing(url: String): ByteArray? {
         var c: HttpURLConnection? = null
         return try {
@@ -490,7 +505,14 @@ object CustomMapTiles {
                 setRequestProperty("User-Agent", "TAKPilot2")
             }
             when (c.responseCode) {
-                200 -> c.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() } ?: EMPTY
+                200 -> {
+                    val body = c.inputStream.use { it.readBytes() }
+                    when {
+                        body.isEmpty() -> EMPTY
+                        isPicture(body) -> body
+                        else -> null
+                    }
+                }
                 204, 404 -> EMPTY
                 else -> null
             }
@@ -501,5 +523,10 @@ object CustomMapTiles {
         }
     }
 
-    private fun fetch(url: String): ByteArray? = fetchOrMissing(url)?.takeIf { it !== EMPTY }
+    /** True when [bytes] is a picture the map can draw. Reads the size only, not the pixels. */
+    private fun isPicture(bytes: ByteArray): Boolean {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        return o.outWidth > 0 && o.outHeight > 0
+    }
 }

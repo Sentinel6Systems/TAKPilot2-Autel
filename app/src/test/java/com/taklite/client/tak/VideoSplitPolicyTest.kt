@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pins the video-split/Emergency-Broadcast policy: [TakManager.videoFor] is the one
+ * Pins the video-split/Broadcast-Override policy: [TakManager.videoFor] is the one
  * place that decides whether a given outbound connection carries the `__video` element. It is
  * pure and socket-free so this test needs no [TakClient], no [TakManager] instance, and no
  * sockets — see that method's doc.
@@ -40,7 +40,7 @@ class VideoSplitPolicyTest {
         assertEquals(url, TakManager.videoFor("B", false, false, url))
     }
 
-    // ---- Emergency Broadcast override — wins regardless of split state ----
+    // ---- Broadcast Override override — wins regardless of split state ----
 
     @Test
     fun emergencyActiveConnectionACarriesVideoEvenWithSplitConfigured() {

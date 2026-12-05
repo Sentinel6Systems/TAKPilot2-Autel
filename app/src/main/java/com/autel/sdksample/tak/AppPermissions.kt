@@ -9,10 +9,10 @@ import androidx.core.content.ContextCompat
 /**
  * What this controller still has to be granted before the application can do its job.
  *
- * ⚠ **A CONTROLLER FLEW A 12.5-HOUR MISSION WITH LOCATION DENIED AND NOBODY KNEW.** Android
- * denies silently at setup. The aircraft flew, the video streamed and the
- * markers worked — only the PILOT was missing, published at 0,0 in the "position not known"
- * form for the whole mission. The single sign was a log line nobody was reading. The home card
+ * ⚠ **A CONTROLLER CAN FLY A WHOLE MISSION WITH LOCATION DENIED AND NOBODY KNOWS.** Android
+ * denies silently at setup. The aircraft flies, the video streams and the
+ * markers work — only the PILOT is missing, published at 0,0 in the "position not known"
+ * form for the whole mission. The single sign is a log line nobody is reading. The home card
  * now asks this object and says the answer out loud.
  *
  * ## It asks only for what this device actually needs
@@ -21,7 +21,7 @@ import androidx.core.content.ContextCompat
  * DENIED on a controller where nothing is wrong and a pilot learns to ignore it. Measured on
  * Android 11 controllers:
  *
- *  - **Storage is NOT needed.** [com.taklite.util.AppLog] and [FlightPathLogger] both write
+ *  - **Storage is NOT needed.** [com.taklite.util.AppLog] and the flight log (`FlightLog`) both write
  *    through MediaStore from API 29; the `File` path is a pre-Q fallback. That controller had
  *    both storage permissions denied and still wrote the whole mission's logs AND its flight
  *    records. So storage is required here ONLY below API 29, where it genuinely gates writing.

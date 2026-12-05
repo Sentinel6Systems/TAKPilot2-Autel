@@ -2,6 +2,7 @@ package com.autel.sdksample.tak
 
 import android.content.Context
 import com.taklite.client.tak.TakManager
+import com.taklite.flightlog.FlightLog
 import com.taklite.util.AppLog
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -9,8 +10,9 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * What the APPLICATION does when an Emergency Broadcast starts, renews or ends: one
- * line in the active flight's record — see [FlightPathLogger.event]. No "who" (design
+ * What the APPLICATION does when a Broadcast Override starts, renews or ends: one
+ * line in the active flight's record — the `app_Tip` column of the flight log, see
+ * `FlightLog.event`. No "who" (design
  * decision); that is recorded outside the application.
  *
  * Installed once at application start, so it runs whichever screen is open, or none — a
@@ -32,7 +34,7 @@ object EmergencyBroadcastPolicy {
     }
 
     private val listener = TakManager.EmergencyBroadcastListener { _, expiresAtEpochMs, reason ->
-        FlightPathLogger.event(eventText(reason, expiresAtEpochMs))
+        FlightLog.event(eventText(reason, expiresAtEpochMs))
     }
 
     /** Call once, where the other application-wide singletons are initialised. */
@@ -48,8 +50,8 @@ object EmergencyBroadcastPolicy {
      *  can pin it. `expiresAtEpochMs` is 0 for every event but a start or a renew. */
     internal fun eventText(reason: String, expiresAtEpochMs: Long): String =
         if (expiresAtEpochMs > 0L) {
-            "emergency-broadcast $reason (expires ${isoUtcFormat.format(Date(expiresAtEpochMs))})"
+            "broadcast-override $reason (expires ${isoUtcFormat.format(Date(expiresAtEpochMs))})"
         } else {
-            "emergency-broadcast $reason"
+            "broadcast-override $reason"
         }
 }

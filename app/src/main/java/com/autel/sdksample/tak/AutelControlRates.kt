@@ -33,11 +33,13 @@ object AutelControlRates {
     // Gimbal wheel speed. HIGHER IS FASTER — confirmed in flight, not assumed.
     // Tuning history, because these numbers look arbitrary otherwise: shipped at 100, Autel's
     // app had 50, 75 felt too slow, 100 felt too fast. 90/75 is where tuning settled.
+    // Precision then went from 75 to 80: in flight, a tilt to -90° took 31 to 40 s at 75,
+    // which was a bit too slow.
     //
     // Note how NARROW that is. Precision is a deliberate nudge, not a different mode — the
     // useful range on this wheel turned out to be much smaller than a halving.
     private const val NORMAL_DIAL = 90
-    private const val PRECISION_DIAL = 75
+    private const val PRECISION_DIAL = 80
 
     // ---- YAW: TWO SEPARATE PARAMETERS, AND THEY ARE NOT INTERCHANGEABLE --------------------
     //
@@ -181,7 +183,7 @@ object AutelControlRates {
      *
      * Exact match, not a tolerance: an earlier version compared with a shared fuzzy tolerance
      * and that hid a real defect for two rounds of tuning. Still THREE outcomes — a dial on
-     * neither 90 nor 75 reports null rather than being rounded to whichever is closer, because
+     * neither 90 nor 80 reports null rather than being rounded to whichever is closer, because
      * claiming PRECISION for an aircraft that is not on the Precision numbers is how a pilot
      * ends up trusting a feel they do not have.
      */

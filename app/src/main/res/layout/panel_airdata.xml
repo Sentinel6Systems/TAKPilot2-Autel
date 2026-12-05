@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THE AIRDATA GROUP of Pre-Flight: the upload of the
+     flight logs to the pilot's AirData account. AirDataPanel binds this panel. The title row
+     and the lock check box are in activity_tak_connect.xml, as for the TAK and Video groups.
+
+     No ScrollView here: the Pre-Flight page scrolls. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="24dp">
+
+    <!-- A build with no AirData application key shows the group WHOLE, with this small note
+         (design decision). AirDataPanel gives it its text and shows it only with no key.
+         Amber and small: easy to see, and not larger than the controls. -->
+    <TextView
+        android:id="@+id/airdataNoKeyNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_marginBottom="6dp"
+        android:text=""
+        android:textColor="@color/tp_text_warn"
+        android:textSize="12sp"
+        android:textStyle="italic"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/airdataControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <LinearLayout style="@style/takFormRow">
+            <LinearLayout style="@style/takColumn">
+                <TextView style="@style/takLabelStyle" android:text="AirData Upload Token" />
+                <!-- textNoSuggestions: the keyboard must not learn the token. PasswordEye masks
+                     the field and gives it the eye. -->
+                <EditText
+                    android:id="@+id/airdataToken"
+                    style="@style/takFieldStyle"
+                    android:hint="HD12345678"
+                    android:imeOptions="flagNoExtractUi"
+                    android:inputType="textCapCharacters|textNoSuggestions"
+                    android:maxLength="10"
+                    android:singleLine="true" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/airdataTokenStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/tp_text_secondary"
+            android:textSize="13sp"
+            android:text="" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/airdataAuto"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="12dp"
+            android:text="Upload Automatically"
+            android:textColor="@color/tp_text_primary"
+            android:textSize="15sp" />
+
+        <TextView
+            style="@style/takLabelStyle"
+            android:layout_marginStart="4dp"
+            android:paddingTop="12dp"
+            android:text="Flight Logs" />
+
+        <!-- One row for each flight log, built by AirDataPanel. -->
+        <LinearLayout
+            android:id="@+id/airdataList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:orientation="vertical" />
+
+        <!-- Not on the lock list: the lock guards the configuration, not the upload. -->
+        <Button
+            android:id="@+id/airdataUploadNow"
+            style="@style/TakButton.Primary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Upload Flight Logs Now" />
+
+        <TextView
+            android:id="@+id/airdataStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/tp_text_secondary"
+            android:textSize="13sp"
+            android:text="" />
+    </LinearLayout>
+</LinearLayout>

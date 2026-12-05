@@ -95,7 +95,7 @@ public class TakMissionClient {
             tmf.init(trustStore);
             KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
             kmf.init(clientStore, clientCertPassword.toCharArray());
-            SSLContext ctx = SSLContext.getInstance("TLSv1.3");
+            SSLContext ctx = TakClient.newTlsContext();
             ctx.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
             return new TakMissionClient(host, apiPort, ctx.getSocketFactory());
         } catch (Exception e) {
@@ -179,9 +179,8 @@ public class TakMissionClient {
      * The channels this certificate has, folded to one entry each.
      *
      * ⚠ THE QUERY PARAMETERS ARE NOT OPTIONAL. Without them the server omits the IN records and
-     * every channel looks receive-only — proved against a live server, same certificate, same
-     * minute: the bare path returned 2 records and this one returned 3, and the extra record is
-     * the IN that says a channel accepts a send.
+     * every channel looks receive-only — with the same certificate, the bare path returns fewer
+     * records than this one, and the missing record is the IN that says a channel accepts a send.
      */
     public List<Channel> listChannels() {
         java.util.LinkedHashMap<String, Channel> byName = new java.util.LinkedHashMap<>();

@@ -176,6 +176,9 @@ class AppModeTest {
         for (lock in AppModeTransition.LOCK_KEYS) {
             assertEquals("lock $lock", AppMode.ENHANCED, settled { put(lock, true) })
         }
+        // The AirData lock is one of the locks of this rule.
+        assertTrue(TakConnectActivity.KEY_AIRDATA_LOCKED in AppModeTransition.LOCK_KEYS)
+        assertEquals("airdata_config_locked", TakConnectActivity.KEY_AIRDATA_LOCKED)
         assertEquals("a second video server", AppMode.ENHANCED,
             settled { put(VideoServersPanel.vKey(2, "host"), "two.example.com") })
         assertEquals("a logged-out Elevated account", AppMode.ENHANCED,

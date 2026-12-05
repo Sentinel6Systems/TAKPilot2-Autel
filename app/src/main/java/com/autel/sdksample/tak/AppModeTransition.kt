@@ -42,12 +42,13 @@ object AppModeTransition {
     internal const val KEY_SNAP_CHB_ENABLED = "app_mode_snap_chb_enabled"
     internal const val KEY_SNAP_ACTIVE_SLOT = "app_mode_snap_active_slot"
     internal const val KEY_SNAP_S1_ADVERTISE = "app_mode_snap_s1_advertise"
-    /** The three locks as they stood before BASIC — see [toEnhanced] for why they come back.
+    /** The four locks as they stood before BASIC — see [toEnhanced] for why they come back.
      *  ⚠ The battery lock's key is "battery_levels_locked". */
     internal val LOCK_KEYS = listOf(
         TakConnectActivity.KEY_TAK_LOCKED,
         TakConnectActivity.KEY_VIDEO_LOCKED,
         TakConnectActivity.KEY_BATTERY_LOCKED,
+        TakConnectActivity.KEY_AIRDATA_LOCKED,
     )
     internal fun snapLockKey(lockKey: String) = "app_mode_snap_$lockKey"
 
@@ -288,7 +289,7 @@ object AppModeTransition {
         val publishNow: Int,
         val publishAfter: Int,
         val locksReturn: Int,
-        /** An Emergency Broadcast is running now. Going to BASIC ends it. */
+        /** A Broadcast Override is running now. Going to BASIC ends it. */
         val emergencyActive: Boolean = false,
     )
 
@@ -436,7 +437,7 @@ object AppModeTransition {
         // ⚠ A running broadcast outlives the flight screen (its timer is in the core), and BASIC
         // ends it — the pilot is told before, not left to find out.
         if (target == AppMode.BASIC && f.emergencyActive) {
-            append("\n\nThe Emergency Broadcast that is running now will END.")
+            append("\n\nThe Broadcast Override that is running now will END.")
         }
         if (f.publishAfter != f.publishNow) {
             append("\n\nThe stream will publish to Server ${f.publishAfter} instead of ")

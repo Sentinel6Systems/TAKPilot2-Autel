@@ -41,11 +41,31 @@ object AutelProductHolder {
      * SAME product — camera-enumeration churn, or the global product listener being re-registered
      * on every `onResume` (Home and Flight both call [install]). The arming sequence includes
      * subscriptions that cannot be de-registered (e.g. AutelAvoidance's visual-setting feed), so
-     * re-running it stacks another ~2Hz stream on the fly-controller channel each time — the exact
-     * shape of an earlier fly-controller flood that ended in a wall strike, through a different door. Arm once per product; a
+     * re-running it stacks another ~2Hz stream on the fly-controller channel each time — a
+     * fly-controller flood starves the flight control link. Arm once per product; a
      * re-fire on the same instance only refreshes observers.
      */
     @Volatile private var armedForProduct: BaseProduct? = null
+
+    /** How long the gimbal unlock waits for the camera to say which aircraft this is, in
+     *  [VIDEO_MODE_RETRY_MS] steps. The V3 camera reports at about T+4 s. */
+    private const val ARM_WAIT_STEPS = 30
+
+    /**
+     * The connect writes (control rates, avoidance, limits) were due and the camera had not yet
+     * said which aircraft this is. The first real camera of the session runs them. See [ArmGate].
+     */
+    @Volatile private var connectWritesPending = false
+
+    /**
+     * May the connect sequence write to this aircraft? Only the V3's product and camera pair
+     * says yes — see [ArmGate]. The camera's RAW id is a field read (checked in the
+     * aar), set from the camera's first status push even when the SDK cannot name it.
+     */
+    fun armVerdict(): ArmGate.Verdict = ArmGate.verdict(
+        product?.type?.name,
+        runCatching { com.autel.camera.protocol.protocol20.CameraManager.instance().cameraRealType }
+            .getOrNull())
 
     /** The EVO II V3 view of the product, or null if not connected / different airframe. */
     val evo2: Evo2Aircraft? get() = product as? Evo2Aircraft
@@ -54,7 +74,7 @@ object AutelProductHolder {
 
     val isConnected: Boolean get() = product != null
 
-    // ---- Camera (Step 0 of the flight-screen activation plan) ----
+    // ---- Camera ----
     //
     // No synchronous "get camera" exists on this SDK; the camera arrives via
     // AutelCameraManager.setCameraChangeListener, some time after productConnected (the camera
@@ -86,8 +106,8 @@ object AutelProductHolder {
      *
      * The pilot sees it as the picture changing shape and field of view — SINGLE frames arrive
      * 4:3 where VIDEO is 16:9 — with nothing on the screen saying why. Measured sequence:
-     * VIDEO at connect, SINGLE from the first shutter press at 09:39:11, back to VIDEO at
-     * 09:42:02 when REC was pressed, SINGLE again at 09:43:52, VIDEO at 09:44:04.
+     * VIDEO at connect, SINGLE from the first shutter press, back to VIDEO when REC was
+     * pressed, SINGLE again at the next shutter press, VIDEO a few seconds later.
      *
      * ⚠ It is also why a lens check can come back INCONCLUSIVE: a 4:3 frame is neither lens
      * shape. See [lensAgreesWithFrame].
@@ -107,9 +127,9 @@ object AutelProductHolder {
 
     // ---- Camera storage ----
     //
-    // WHY THIS EXISTS: once REC did nothing at all — no error, no toast, no log beyond
-    // the tap. The camera was recording to its ~4 GB INTERNAL eMMC, which was full (253 MB of
-    // 4084 free), while a 128 GB SD card sat Ready and empty beside it. Having a card in the
+    // WHY THIS EXISTS: REC can do nothing at all — no error, no toast, no log beyond
+    // the tap — when the camera records to its ~4 GB INTERNAL eMMC and that is full, while
+    // an SD card sits Ready and empty beside it. Having a card in the
     // slot is not the same as the camera USING it, and nothing on either screen said so.
     //
     // Worse, the SDK turns that state into a crash rather than an error: with the target set to
@@ -196,8 +216,8 @@ object AutelProductHolder {
      * Corrects [isRecording] from the camera's own work state.
      *
      * ⚠ **THIS REPLACED A READ THAT LIED**. The correction used to call
-     * `getCurrentRecordTime` and treat "> 0 seconds" as recording. Measured on the controller at
-     * 15:36:09, six seconds into a confirmed recording, that call answered **-1209991155**. The
+     * `getCurrentRecordTime` and treat "> 0 seconds" as recording. Measured on the controller
+     * six seconds into a confirmed recording, that call answered **-1209991155**. The
      * SDK hands the seconds back through a `CallbackWithOneParam<Int>` while the camera-info
      * object types the same value as a LONG, and the truncation is what comes out. So the
      * correction read a live recording as "not recording", cleared the flag, and the REC pill
@@ -297,6 +317,10 @@ object AutelProductHolder {
      *  [photoDoneNamesAFile] and [isSpuriousPhotoFailure]. */
     @Volatile private var lastPhotoDoneMs = 0L
 
+    /** Changes one time for each confirmed photo. Read-only, for the flight log: it reads
+     *  this value and never clears a photo flag. */
+    val photoDoneMark: Long get() = lastPhotoDoneMs
+
     /** When the camera last reported a PHOTO_TAKEN_DONE that named **no** file
      *  (elapsedRealtime), 0 = never. That event is the shape of a lost still, thus a failure
      *  that follows it closely belongs to that shutter even with an empty description — see
@@ -306,8 +330,8 @@ object AutelProductHolder {
 
     /** Set when the camera reports a photo failure that is NOT the firmware's known duplicate.
      *  Consumed and cleared by FlightActivity's HUD tick, which puts a refused notice on the
-     *  flight screen. Measured: two stills in one flight lost their visible frame
-     *  and the card proved it — MAX_0021.JPG and MAX_0024.JPG were never written. */
+     *  flight screen. Measured: a still can lose its visible frame, and the card
+     *  shows it — the file (e.g. `MAX_0001.JPG`) is never written. */
     @Volatile var photoFailedFlag: Boolean = false
 
     /**
@@ -543,7 +567,7 @@ object AutelProductHolder {
             // first REC press switched to video (16:9) and the picture visibly zoomed, which is
             // exactly the thing the resting-mode design was supposed to prevent.
             //
-            // Recording is the frequent action and the one the TAK team watches (their feed is a
+            // Recording is the frequent action and the one remote viewers watch (a feed can be a
             // screen capture of this display), so the camera starts where REC needs it and stays
             // there. The photo path dips to SINGLE and restores VIDEO — see FlightActivity.
             // GUARDED on the camera being real. This listener fires first with UnknownCamera —
@@ -555,7 +579,14 @@ object AutelProductHolder {
             // then the real CameraXT709 arrived and the very same call succeeded first try.
             //
             // The retry behind this is for GENUINE transient failures, not for the placeholder.
-            (cam as? AutelXT706)?.let { setVideoModeWithRetry(it, attempt = 1) }
+            // ⚠ THE CAMERA WRITES ARE FOR THE V3 ONLY (design decision): the
+            // video mode, the exposure, the recording format and the PIP blend below. The
+            // listeners and reads above stay, so another aircraft still has video and FOV.
+            val cameraWritesArmed = armVerdict() == ArmGate.Verdict.ARM
+            if (!cameraWritesArmed) {
+                AppLog.w(TAG, "camera defaults NOT written: not the V3 (arm gate ${armVerdict()})")
+            }
+            if (cameraWritesArmed) (cam as? AutelXT706)?.let { setVideoModeWithRetry(it, attempt = 1) }
 
             // DO NOT re-add setAspectRatio(Aspect_16_9) here. Tried, to make photo
             // mode send the same 16:9 shape as video mode, so the picture would stop changing
@@ -573,7 +604,7 @@ object AutelProductHolder {
             // Done here rather than in FlightActivity so it happens once per camera session
             // regardless of which screen is up — and so a camera that reconnects mid-flight
             // comes back with the pilot's EV rather than silently reverting to Explorer's.
-            com.autel.sdksample.TestApplication.getInstance()?.let { ctx ->
+            if (cameraWritesArmed) com.autel.sdksample.TestApplication.getInstance()?.let { ctx ->
                 AutelExposureController.applyDefaults(ctx, cam as? AutelXT706)
             }
 
@@ -585,18 +616,22 @@ object AutelProductHolder {
             // Here, because this is the one point where a real camera is known to
             // be answering. See [AutelRecordingFormat] for the sizes, and for why there is no
             // SD resolution and no bitrate control on this camera.
-            AutelRecordingFormat.applyAtConnect(cam as? AutelXT706)
+            if (cameraWritesArmed) AutelRecordingFormat.applyAtConnect(cam as? AutelXT706)
 
             // HOW THE CAMERA BLENDS IN PIP: thermal, whole, in the centre window. Same rule,
             // same reason, same read-back — see [AutelBlendFormat]. The offset is not written.
-            AutelBlendFormat.applyAtConnect(cam as? AutelXT706)
+            if (cameraWritesArmed) AutelBlendFormat.applyAtConnect(cam as? AutelXT706)
+
+            // The connect writes that were due before the camera said which aircraft this is.
+            if (connectWritesPending) {
+                com.autel.sdksample.TestApplication.getInstance()?.let { runConnectWrites(it) }
+            }
 
             // TELL THE SCREENS THE CAMERA IS REAL NOW.
             //
             // A screen that wants to know what mode the camera is IN cannot ask at onResume: on
             // a cold start the flight screen is up long before the aircraft is. Measured:
-            // onResume at 09:51:31, productConnected at 10:02:25, eleven minutes
-            // later. The read ran against no camera, returned, and nothing asked again, so the
+            // productConnected can arrive many minutes after onResume. The read ran against no camera, returned, and nothing asked again, so the
             // buttons said "visible" while the aircraft streamed thermal until the pilot cycled
             // the mode by hand.
             //
@@ -632,7 +667,27 @@ object AutelProductHolder {
      * the drop. Worth suppressing SPI publication above the horizon rather than sending the TAK
      * team a look-point that does not exist.
      */
-    private fun unlockUpwardGimbal(attempt: Int = 1) {
+    private fun unlockUpwardGimbal(attempt: Int = 1, waited: Int = 0) {
+        // ⚠ THE V3 ONLY (design decision). Another aircraft keeps its own limit.
+        // On the V3 the first attempts failed anyway until the gimbal answered (measured: the
+        // unlock lands at T+11 s), so waiting for the camera here does not move that time.
+        when (armVerdict()) {
+            ArmGate.Verdict.HOLD -> {
+                AppLog.w(TAG, "gimbal upward unlock NOT sent: not the V3 (arm gate HOLD)")
+                return
+            }
+            ArmGate.Verdict.WAIT -> {
+                if (product == null) return
+                if (waited >= ARM_WAIT_STEPS) {
+                    AppLog.w(TAG, "gimbal upward unlock NOT sent: the camera did not say which " +
+                        "aircraft this is (arm gate WAIT)")
+                    return
+                }
+                mainHandler.postDelayed({ unlockUpwardGimbal(attempt, waited + 1) }, VIDEO_MODE_RETRY_MS)
+                return
+            }
+            ArmGate.Verdict.ARM -> Unit
+        }
         val gimbal = evo2?.gimbal ?: return
         gimbal.setGimbalLimitUpward(true, object : CallbackWithNoParam {
             override fun onSuccess() {
@@ -645,9 +700,44 @@ object AutelProductHolder {
                         "(${error?.description}) — the gimbal will stop at level")
                     return
                 }
-                mainHandler.postDelayed({ unlockUpwardGimbal(attempt + 1) }, VIDEO_MODE_RETRY_MS)
+                mainHandler.postDelayed({ unlockUpwardGimbal(attempt + 1, waited) }, VIDEO_MODE_RETRY_MS)
             }
         })
+    }
+
+    /**
+     * The fly-controller and remote-controller writes of the connect sequence: the control
+     * response and stick mode, the avoidance switches, the flight limits.
+     *
+     * ⚠ THE V3 ONLY (design decision). These values are the V3's, and
+     * nothing checked which aircraft connected. [ArmGate] decides: ARM runs them, HOLD sends
+     * nothing, WAIT (the camera has not said yet) leaves them to the first real camera of the
+     * session. On the V3 the camera reports at about T+4 s, before this runs at T+4.5 s.
+     */
+    private fun runConnectWrites(ctx: android.content.Context) {
+        when (val verdict = armVerdict()) {
+            ArmGate.Verdict.ARM -> {
+                connectWritesPending = false
+                AutelControlRates.applyAtConnect(ctx)
+                AutelAvoidance.applyAtConnect(ctx)
+                // Flight-safety limits belong here, with the other at-connect settings —
+                // NOT in AutelTakBridge where they used to live. Latched on the TAK
+                // session, they were never applied at all without a TAK server, and never
+                // re-applied after an aircraft reconnect. See
+                // FlightLimitsController.applyAtConnect for what that cost.
+                FlightLimitsController.applyAtConnect(ctx)
+            }
+            ArmGate.Verdict.HOLD -> {
+                connectWritesPending = false
+                AppLog.w(TAG, "connect writes NOT sent: not the V3 (product ${product?.type}, " +
+                    "camera ${runCatching { com.autel.camera.protocol.protocol20.CameraManager.instance().cameraRealType }.getOrNull()})")
+            }
+            ArmGate.Verdict.WAIT -> {
+                if (product == null) return
+                connectWritesPending = true
+                AppLog.i(TAG, "connect writes wait for the camera to say which aircraft this is ($verdict)")
+            }
+        }
     }
 
     /**
@@ -710,6 +800,10 @@ object AutelProductHolder {
                     return
                 }
                 armedForProduct = baseProduct
+                connectWritesPending = false
+                // Read-only: the controller, the product type and the raw camera id, once per
+                // product. See LinkSurvey.
+                LinkSurvey.onProductConnected(baseProduct)
                 // Re-arm telemetry subscriptions on every (re)connect — Autel listener
                 // registrations don't survive a product cycle.
                 TakBridgeHolder.onProductConnected()
@@ -721,16 +815,8 @@ object AutelProductHolder {
                 // touched, so a fresh boot flew with whatever the controller happened to
                 // hold. Delayed for the same not-ready-yet window the camera calls hit.
                 com.autel.sdksample.TestApplication.getInstance()?.let { ctx ->
-                    mainHandler.postDelayed({
-                        AutelControlRates.applyAtConnect(ctx)
-                        AutelAvoidance.applyAtConnect(ctx)
-                        // Flight-safety limits belong here, with the other at-connect settings —
-                        // NOT in AutelTakBridge where they used to live. Latched on the TAK
-                        // session, they were never applied at all without a TAK server, and never
-                        // re-applied after an aircraft reconnect. See
-                        // FlightLimitsController.applyAtConnect for what that cost.
-                        FlightLimitsController.applyAtConnect(ctx)
-                    }, 4500)
+                    // ⚠ THE V3 ONLY — see runConnectWrites.
+                    mainHandler.postDelayed({ runConnectWrites(ctx) }, 4500)
                     // Then ask the aircraft what RTH altitude it ACTUALLY holds, for the flight
                     // HUD. Deliberately after the writes above have had time to land, and read
                     // once rather than polled — the fly-controller channel is the one that must
@@ -765,6 +851,8 @@ object AutelProductHolder {
                 AppLog.i(TAG, "productDisconnected")
                 product = null
                 armedForProduct = null
+                connectWritesPending = false
+                LinkSurvey.onProductDisconnected()
                 camera = null
                 armedCamera = null
                 armedCameraType = null
@@ -807,6 +895,8 @@ object AutelProductHolder {
         runCatching { Autel.destroy() }
         camera = null
         product = null
+        connectWritesPending = false
+        LinkSurvey.onProductDisconnected()
         armedCamera = null
         armedCameraType = null
         zoomBaseRaw = null

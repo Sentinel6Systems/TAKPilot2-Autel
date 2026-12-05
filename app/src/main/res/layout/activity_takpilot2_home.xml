@@ -309,23 +309,16 @@
             <TextView android:id="@+id/homeSdk" style="@style/homeCardSub"
                 android:text="MSDK —" android:layout_gravity="center_horizontal" />
             <!-- THE ORDER OF THESE LINES IS DELIBERATE and it is read top
-                 to bottom before a sortie: what the aircraft HAS (charge), then what it will DO
+                 to bottom before a flight: what the aircraft HAS (charge), then what it will DO
                  by itself (the limits that act on that charge, and the link-loss behaviour),
                  then how it will ANSWER THE STICKS. The 6dp gaps mark those three groups; 2dp
                  pairs a line with the one above it. Do not reorder casually. -->
-            <!-- LIVE charge, aircraft and controller. It is the first question before a sortie,
-                 answered here without entering the flight screen. The thresholds line
-                 under it is a DIFFERENT fact and says LIMITS, so the two cannot be read as one. -->
+            <!-- LIVE charge, aircraft and controller. It is the first question before a flight,
+                 answered here without entering the flight screen. The battery thresholds line
+                 that was under it is no longer on this card (design decision). -->
             <TextView android:id="@+id/homeBatteryLive" style="@style/homeCardSub"
                 android:text="" android:layout_gravity="center_horizontal"
                 android:layout_marginTop="6dp" android:textStyle="bold" />
-            <!-- The two battery levels READ BACK FROM THE AIRCRAFT, not the saved preference.
-                 Here because they decide how long this flight can last, which is a pre-flight
-                 decision, and because seeing the aircraft's own values is the only way to catch
-                 an Apply that silently did not take. Blank until the aircraft reports them. -->
-            <TextView android:id="@+id/homeBatteryLevels" style="@style/homeCardSub"
-                android:text="" android:layout_gravity="center_horizontal"
-                android:layout_marginTop="2dp" android:textStyle="bold" />
             <!-- SIGNAL LOSS. States what the airframe does when the
                  link drops, on the screen the pilot passes through before takeoff. It is not
                  a setting on this aircraft — see the note in TakPilotHomeActivity. -->
@@ -337,16 +330,11 @@
             <TextView android:id="@+id/homeAvoidance" style="@style/homeCardSub"
                 android:text="" android:layout_gravity="center_horizontal"
                 android:layout_marginTop="2dp" android:textStyle="bold" />
-            <!-- What the sticks and the gimbal wheel will actually do. These are ENFORCED from
-                 Pre-Flight at connect, so this is a statement of fact, not a hope — and it is
-                 here rather than on the flight screen because the pilot needs it BEFORE they
-                 start flying, not after. -->
-            <TextView android:id="@+id/homeControlResponse" style="@style/homeCardSub"
-                android:text="" android:layout_gravity="center_horizontal"
-                android:layout_marginTop="6dp" android:textStyle="bold" />
+            <!-- The stick mapping, ENFORCED from Pre-Flight at connect. The Control Response
+                 line that was above it is gone, to make room for the airspace lines. -->
             <TextView android:id="@+id/homeStickMode" style="@style/homeCardSub"
                 android:text="" android:layout_gravity="center_horizontal"
-                android:layout_marginTop="2dp" android:textStyle="bold" />
+                android:layout_marginTop="6dp" android:textStyle="bold" />
             <!-- WHERE THE FOOTAGE WILL ACTUALLY GO. A card in the slot does not mean the camera
                  is writing to it: REC can do nothing for a whole flight because the camera is
                  pointed at its full 4 GB internal memory with a 128 GB card sitting Ready
@@ -387,6 +375,30 @@
             android:visibility="invisible"
             android:contentDescription="Connected aircraft"
             android:src="@drawable/evo2_aircraft" />
+
+        <!-- THE AIRSPACE BOX (design decision), AT THE BOTTOM OF THE
+             CARD, directly above the tap hint. Line 1: the airspace at the aircraft's
+             position. Line 2: Max altitude and RTH altitude as the AIRCRAFT reports them; a
+             dash when it did not. AirspaceCard paints both and gives the border the colour of
+             line 1. Always shown, so that the card does not move when the aircraft connects. -->
+        <LinearLayout android:id="@+id/homeAirspaceBox"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="6dp" android:layout_marginBottom="12dp"
+            android:orientation="vertical" android:gravity="center_horizontal"
+            android:background="@drawable/bg_airspace_block"
+            android:paddingStart="@dimen/home_airspace_pad_h" android:paddingEnd="@dimen/home_airspace_pad_h"
+            android:paddingTop="@dimen/home_airspace_pad_v" android:paddingBottom="@dimen/home_airspace_pad_v">
+            <!-- gravity center: a text of two lines (a long sentence, or the label on its
+                 own line on a narrow card) is centred, not at the left. -->
+            <TextView android:id="@+id/homeFaaCeiling" style="@style/homeCardSub"
+                android:text="" android:gravity="center" android:textAlignment="center"
+                android:textSize="@dimen/home_airspace_text_size" android:textStyle="bold" />
+            <TextView android:id="@+id/homeAltLimits" style="@style/homeCardSub"
+                android:text="" android:layout_marginTop="2dp"
+                android:gravity="center" android:textAlignment="center"
+                android:textSize="@dimen/home_airspace_text_size" android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"

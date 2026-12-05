@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit
  * Drop-in replacement for android.util.Log across the TAK/Autel bridge code.
  * Always forwards to Log.* (adb logcat keeps working identically); additionally
  * appends to a rotating file under filesDir/logs/ while [enabled] is true, AND
- * mirrors the same lines into a user-accessible archive under Downloads/TAKPilot2
- * Logs — so a day in the field can be pulled off the controller without adb or the
+ * mirrors the same lines into a user-accessible archive under
+ * Downloads/TAKPilot2/debugLog — so a flight's log can be pulled off the controller without adb or the
  * in-app export flow. The private working copy (what the Debug screen's Clear/
  * Delete act on) is pruned by age (2h). The public archive is bounded by total
  * size instead — [PUBLIC_ARCHIVE_MAX_BYTES] — since size tracks actual log volume,
@@ -53,6 +53,14 @@ import java.util.concurrent.TimeUnit
  * A process that the system KILLS (an OOM kill has no crash handler) can lose the last
  * [FLUSH_INTERVAL_MS] of lines. That is the accepted cost.
  *
+ * ## The debug log folder is shared
+ *
+ * The archive is in `Downloads/TAKPilot2/debugLog/`. All files that the Debug Logging switch
+ * makes are in that one folder, and a second writer (the Autel sensor trace) uses it too. Thus
+ * the size limit counts and deletes only the files whose names start with [PUBLIC_FILE_PREFIX].
+ * The flight log is a different record in a different folder (`com.taklite.flightlog`); this
+ * object does not write it and does not delete it.
+ *
  * Vendor-neutral (JDK + Android framework only) so it can live alongside
  * com.taklite.client.tak without breaking that package's no-SDK-imports rule.
  */
@@ -65,7 +73,9 @@ object AppLog {
     private const val ACTIVE_FILE_NAME = "app.log"
     private const val MAX_FILE_SIZE_BYTES = 1L * 1024 * 1024
     private const val RETENTION_MS = 2L * 60 * 60 * 1000
-    private const val PUBLIC_SUBFOLDER = "TAKPilot2 Logs"
+    private const val PUBLIC_SUBFOLDER = "TAKPilot2/debugLog"
+    /** The archive files of this object. The size limit touches no other file in the folder. */
+    private const val PUBLIC_FILE_PREFIX = "app-"
     private const val PUBLIC_ARCHIVE_MAX_BYTES = 10L * 1024 * 1024
     /** The buffer goes to the files at this size. 8 KB is about 60 lines: at the 2 Hz bridge
      *  tick with the TAK subsystem on, that is one or two seconds of log. */
@@ -186,8 +196,7 @@ object AppLog {
     /**
      * Live memory/contact-count overlay on the flight screen (top-left, under the toolbar).
      * Default false — it is a diagnostic aid for chasing memory-pressure crashes, not something
-     * a pilot needs in the way during normal flight. Added after a sequence of
-     * app-process OOM kills; see [com.autel.sdksample.tak.ResourceMonitor].
+     * a pilot needs in the way during normal flight. See [com.autel.sdksample.tak.ResourceMonitor].
      */
     @JvmStatic
     var resourceMonitor: Boolean
@@ -391,7 +400,7 @@ object AppLog {
         return dir
     }
 
-    // ---- Public archive: Downloads/TAKPilot2 Logs — capped by total size, not age ----
+    // ---- Public archive: Downloads/TAKPilot2/debugLog — capped by total size, not age ----
 
     /** [chunk] is one or more whole lines — the buffer. Caller holds [writeLock]. */
     private fun writePublic(chunk: String) {
@@ -409,7 +418,7 @@ object AppLog {
         val resolver = appContext.contentResolver
         if (publicUri == null) {
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, "app-${fileTimestampFormat.format(Date())}.log")
+                put(MediaStore.Downloads.DISPLAY_NAME, "$PUBLIC_FILE_PREFIX${fileTimestampFormat.format(Date())}.log")
                 // "application/octet-stream" has no canonical extension for MediaProvider to
                 // force onto DISPLAY_NAME (unlike "text/plain" -> .txt), so the .log name sticks.
                 put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
@@ -437,7 +446,7 @@ object AppLog {
         if (!dir.exists()) dir.mkdirs()
         var f = publicLegacyFile
         if (f == null || f.length() > MAX_FILE_SIZE_BYTES) {
-            f = File(dir, "app-${fileTimestampFormat.format(Date())}.log")
+            f = File(dir, "$PUBLIC_FILE_PREFIX${fileTimestampFormat.format(Date())}.log")
             publicLegacyFile = f
             enforcePublicArchiveCapLegacy(dir, keep = f)
         }
@@ -449,11 +458,13 @@ object AppLog {
         val resolver = appContext.contentResolver
         val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.SIZE)
-        val relPathPrefix = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_SUBFOLDER%"
+        val relPathPrefix = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_SUBFOLDER/%"
         val entries = ArrayList<Pair<Long, Long>>()   // id, size — oldest first via sort order
         resolver.query(
             collection, projection,
-            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?", arrayOf(relPathPrefix),
+            // This object's own files only: the folder holds the files of a second writer too.
+            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND ${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
+            arrayOf(relPathPrefix, "$PUBLIC_FILE_PREFIX%"),
             "${MediaStore.Downloads.DATE_ADDED} ASC",
         )?.use { c ->
             val idCol = c.getColumnIndexOrThrow(MediaStore.Downloads._ID)
@@ -470,7 +481,9 @@ object AppLog {
 
     /** Deletes the oldest archive files (by lastModified) until [dir] is back under the cap. */
     private fun enforcePublicArchiveCapLegacy(dir: File, keep: File) {
-        val files = dir.listFiles()?.filter { it != keep }?.sortedBy { it.lastModified() } ?: return
+        val files = dir.listFiles()
+            ?.filter { it != keep && it.name.startsWith(PUBLIC_FILE_PREFIX) }
+            ?.sortedBy { it.lastModified() } ?: return
         var total = files.sumOf { it.length() } + keep.length()
         for (f in files) {
             if (total <= PUBLIC_ARCHIVE_MAX_BYTES) break

@@ -56,6 +56,11 @@ object TakDropMarkers {
         /** The one reticle-tap pin — see [quickPin]. Identified by this flag, not its name,
          *  so renaming it from the markers list can't quietly free the slot. */
         val quick: Boolean = false,
+        /**
+         * When this marker ends on this controller, wall-clock ms: the stale time of its last
+         * send, or of its drop when it was never sent. See [DropMarkerExpiry].
+         */
+        var staleAtMs: Long = DropMarkerExpiry.staleAt(System.currentTimeMillis()),
         var marker: Marker? = null,
     )
 
@@ -90,7 +95,38 @@ object TakDropMarkers {
         AppLog.i(TAG, "quick marker callsign: $QUICK_NAME")
         load()
         healQuickPinName()
+        expireOld()
+        rebroadcast.removeCallbacks(expiryTick)
+        rebroadcast.postDelayed(expiryTick, EXPIRY_CHECK_MS)
     }
+
+    /**
+     * Removes each dropped marker whose time is over (see [DropMarkerExpiry]): from the list,
+     * from the map and from storage. The team's copies ended at the same time, thus nothing is
+     * sent. Main thread.
+     */
+    private fun expireOld() {
+        val now = System.currentTimeMillis()
+        val old = pins.values.filter { DropMarkerExpiry.isExpired(it.staleAtMs, now) }
+        if (old.isEmpty()) return
+        for (pin in old) {
+            pin.marker?.let { map?.overlays?.remove(it) }
+            pins.remove(pin.key)
+            AppLog.i(TAG, "dropped marker \"${pin.name}\" removed: its 72 hours are over")
+        }
+        map?.invalidate()
+        save()
+    }
+
+    /** A marker ends while the application runs too, not only at the next start. */
+    private val expiryTick = object : Runnable {
+        override fun run() {
+            runCatching { expireOld() }
+            rebroadcast.postDelayed(this, EXPIRY_CHECK_MS)
+        }
+    }
+
+    private const val EXPIRY_CHECK_MS = 60_000L
 
     /**
      * Brings a saved quick pin's label into line with this install's callsign.
@@ -284,6 +320,8 @@ object TakDropMarkers {
         val isFirstSend = pin.cotUid == null
         pin.cotUid = sent
         pin.transmitted = true
+        // The team's copy ends 72 hours after THIS send. This controller's copy ends then too.
+        pin.staleAtMs = DropMarkerExpiry.staleAt(System.currentTimeMillis())
         save()
         if (feed != null) {
             // Register the uid in the feed's /contents so it shows for feed subscribers. Only
@@ -335,6 +373,8 @@ object TakDropMarkers {
             // the pin holds NOW, so a rename or move inside the delay window is carried too.
             tak.sendMarkerWithUid(uid, live.lat, live.lon, cotAltitude(live.alt), live.affiliation.id,
                 live.name, "", TakMissionManager.joinedFeed)
+            live.staleAtMs = DropMarkerExpiry.staleAt(System.currentTimeMillis())
+            save()
             AppLog.i(TAG, "rebroadcast \"${live.name}\" uid=$uid (catches late-joining clients)")
         }, REBROADCAST_DELAY_MS)
     }
@@ -375,8 +415,7 @@ object TakDropMarkers {
      * each one. A per-install callsign makes them distinguishable at a glance.
      *
      * Format is one letter and three digits, deliberately uniform so the labels read as a set
-     * and stay short enough to sit under a map icon without crowding it. The letter "H" is not
-     * used anywhere in the pool.
+     * and stay short enough to sit under a map icon without crowding it.
      */
     private val QUICK_CALLSIGNS = listOf(
         "A101", "B102", "C103", "D104", "E105", "F106",
@@ -572,6 +611,7 @@ object TakDropMarkers {
                     // Persisted so a restart can't demote the quick pin to an ordinary one —
                     // which would silently make a SECOND quick drop possible.
                     if (p.quick) put("qk", true)
+                    put("st", p.staleAtMs)
                 })
             }
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -596,7 +636,8 @@ object TakDropMarkers {
                 pins[key] = Pin(key, o.getDouble("lat"), o.getDouble("lon"), alt,
                     aff, o.optString("name", "Marker"), o.optBoolean("tx", false),
                     cotUid = o.optString("uid", "").takeIf { it.isNotEmpty() },
-                    quick = o.optBoolean("qk", false))
+                    quick = o.optBoolean("qk", false),
+                    staleAtMs = DropMarkerExpiry.onLoad(o.optLong("st", 0L), System.currentTimeMillis()))
             }
         } catch (e: Exception) { AppLog.w(TAG, "load failed: ${e.message}") }
     }

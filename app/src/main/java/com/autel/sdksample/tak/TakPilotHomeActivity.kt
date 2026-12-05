@@ -39,9 +39,9 @@ class TakPilotHomeActivity : AppCompatActivity() {
     private lateinit var avoidance: TextView
     private lateinit var signalLoss: TextView
     private lateinit var stickMode: TextView
-    private lateinit var controlResponse: TextView
     private lateinit var batteryLive: TextView
-    private lateinit var batteryLevels: TextView
+    private lateinit var faaCeiling: TextView
+    private lateinit var altLimits: TextView
     private lateinit var storage: TextView
     private lateinit var initializing: TextView
     private lateinit var sdk: TextView
@@ -66,7 +66,7 @@ class TakPilotHomeActivity : AppCompatActivity() {
     @Volatile private var mediaProbeRunning = false
 
     /** Camera free space for the storage line. The camera reports MEGABYTES; anything from a
-     *  gigabyte up reads as GB, because "122049 MB" is a number a pilot has to stop and convert. */
+     *  gigabyte up reads as GB, because "120000 MB" is a number a pilot has to stop and convert. */
     private fun spaceLabel(mb: Long): String =
         if (mb >= 1024) String.format("%.1f GB", mb / 1024.0) else "$mb MB"
 
@@ -90,18 +90,14 @@ class TakPilotHomeActivity : AppCompatActivity() {
         // saved enrollment so the pilot lands here already connected.
         AutelProductHolder.install()
         TakAutoConnect.tryReconnect(applicationContext)
-        // Finish any flight track a crash left without its GPX. Posts to the
-        // logger's own worker thread; Home is not slowed.
-        FlightPathLogger.sweepOrphans()
-
         aircraft = findViewById(R.id.homeAircraft)
         aircraftImage = findViewById(R.id.homeAircraftImage)
         avoidance = findViewById(R.id.homeAvoidance)
         signalLoss = findViewById(R.id.homeSignalLoss)
         stickMode = findViewById(R.id.homeStickMode)
-        controlResponse = findViewById(R.id.homeControlResponse)
         batteryLive = findViewById(R.id.homeBatteryLive)
-        batteryLevels = findViewById(R.id.homeBatteryLevels)
+        faaCeiling = findViewById(R.id.homeFaaCeiling)
+        altLimits = findViewById(R.id.homeAltLimits)
         storage = findViewById(R.id.homeStorage)
         initializing = findViewById(R.id.homeInitializing)
         sdk = findViewById(R.id.homeSdk)
@@ -198,8 +194,36 @@ class TakPilotHomeActivity : AppCompatActivity() {
         // be the only one a pilot ever gets, even when they think they have relaunched the
         // application. See TakAutoConnect.retryIfDown.
         TakAutoConnect.retryIfDown(applicationContext)
+        // A flight log that waits goes to AirData now, when the automatic upload is on.
+        lastNetState = null
+        com.taklite.flightlog.FlightLogUploader.requestAuto("home")
         handler.post(refresh)
     }
+
+    /**
+     * The two airspace lines: the FAA ceiling at the aircraft's
+     * position, and Max altitude and RTH altitude against it.
+     *
+     * The position is the aircraft's GPS fix from the bridge's cached telemetry. With no fix
+     * the ceiling line says so, and no limit is green. The limits are the aircraft's own
+     * answers (the read at connect, and the read-back after an Apply). With no answer a
+     * dash shows: the saved Pre-Flight value is never shown in its place (design
+     * decision). This screen makes no SDK call for them.
+     */
+    private fun renderAirspace(haveProduct: Boolean) {
+        val hud = TakBridgeHolder.hud()?.takeIf { haveProduct && it.hasFix }
+        val (airspace, reason) = AirspaceCard.airspaceAt(this, hud?.lat, hud?.lon)
+        val maxAlt = com.taklite.airspace.CeilingBands.shownLimit(
+            FlightLimitsController.aircraftMaxAltM?.takeIf { haveProduct }?.toDouble(),
+            FlightLimitsController.savedMaxAltitudeFt(this).trim().toIntOrNull())
+        val rth = com.taklite.airspace.CeilingBands.shownLimit(
+            FlightLimitsController.aircraftReturnHeightM?.takeIf { haveProduct }?.toDouble(),
+            FlightLimitsController.savedRthAltitudeFt(this).trim().toIntOrNull())
+        AirspaceCard.render(faaCeiling, altLimits, airspace, reason, maxAlt, rth)
+    }
+
+    /** The network state of the last status update. Null = this screen was just opened. */
+    private var lastNetState: NetworkStatus.State? = null
 
     override fun onPause() {
         super.onPause()
@@ -245,9 +269,9 @@ class TakPilotHomeActivity : AppCompatActivity() {
         AppLog.v(TAG, "initialise hold released")
     }
 
-    /** Long enough for the connect-time pushes AND for the pilot to read the card. 10 s; 5 s
-     *  proved too short. */
-    private val INITIALIZING_MS = 10_000L
+    /** Long enough for the connect-time pushes AND for the pilot to read the card. 5 s
+     *  (design decision). THE ONE PLACE for this time. */
+    private val INITIALIZING_MS = 5_000L
 
     private var initializingUntilMs = 0L
     private var sawProduct = false
@@ -283,7 +307,7 @@ class TakPilotHomeActivity : AppCompatActivity() {
         // SIGNAL LOSS — a statement of what the airframe does, not a setting.
         //
         // This line first went up amber, telling the pilot to confirm the choice in Autel
-        // Explorer. THERE IS NO SUCH CHOICE. Explorer V3.1.134 on the controller contains
+        // Explorer. THERE IS NO SUCH CHOICE. The Autel Explorer version tested contains
         // exactly one lost-action type in the whole application, and it is
         // `com.autel.common.mission.evo.RemoteControlLostSignalAction` — a WAYPOINT MISSION
         // setting whose values are Continue and Return Home. No hover/land/return picker for
@@ -317,27 +341,12 @@ class TakPilotHomeActivity : AppCompatActivity() {
         }
 
         stickMode.text = if (product == null) "" else "STICKS: ${AutelControlRates.stickModeLabel()}"
-        controlResponse.text = when {
-            product == null -> ""
-            AutelControlRates.precisionActive == true -> "CONTROL RESPONSE: PRECISION"
-            AutelControlRates.precisionActive == false -> "CONTROL RESPONSE: NORMAL"
-            else -> "CONTROL RESPONSE: —"
-        }
-        // Battery levels, straight from the aircraft — never the saved preference. If Apply to
-        // Aircraft did not take, this is where it shows, so falling back to what the pilot typed
-        // would hide the one failure this line exists to catch. Amber until they arrive, matching
-        // the "unknown is not the same as known" rule the avoidance line above follows.
+        // The battery levels, straight from the aircraft. They have no line of their own on
+        // this card (design decision); the live battery line below still takes its colour from them.
         val warn = FlightLimitsController.aircraftWarningPct
         val crit = FlightLimitsController.aircraftCriticalPct
-        batteryLevels.text = when {
-            product == null -> ""
-            warn != null && crit != null ->
-                "BATTERY LIMITS: WARN ${Math.round(warn)}% · CRIT ${Math.round(crit)}%"
-            else -> "BATTERY LIMITS: —"
-        }
-        batteryLevels.setTextColor(androidx.core.content.ContextCompat.getColor(this,
-            if (warn != null && crit != null) R.color.tp_accent
-            else R.color.tp_state_unknown))
+
+        renderAirspace(product != null)
 
         renderLiveBattery(product != null, warn, crit)
 
@@ -374,7 +383,6 @@ class TakPilotHomeActivity : AppCompatActivity() {
         val infoColor = androidx.core.content.ContextCompat.getColor(this,
             if (settled) R.color.tp_accent else R.color.tp_state_unknown)
         stickMode.setTextColor(infoColor)
-        controlResponse.setTextColor(infoColor)
         sdk.text = "Autel MSDK " + (runCatching { Autel.getSdkVersion() }.getOrNull() ?: "1.5")
 
         val connected = TakManager.getInstance().isConnected
@@ -391,6 +399,12 @@ class TakPilotHomeActivity : AppCompatActivity() {
         // alone cannot separate from "server down". SSID included when the OS shares it, so
         // a pilot on the wrong hotspot sees the wrong NAME, not just a weak signal.
         val net = NetworkStatus.read(this)
+        // The internet came back while this screen is open: the flight logs that wait can go.
+        if (net.state == NetworkStatus.State.CONNECTED && lastNetState != null &&
+            lastNetState != NetworkStatus.State.CONNECTED) {
+            com.taklite.flightlog.FlightLogUploader.requestAuto("home internet")
+        }
+        lastNetState = net.state
         wifiStatus.text = when (net.state) {
             NetworkStatus.State.CONNECTED ->
                 "WIFI: ${net.ssid ?: "Connected"}  ${net.bars()}"
@@ -507,7 +521,7 @@ class TakPilotHomeActivity : AppCompatActivity() {
      * the avoidance and storage lines above already use for the same reason.
      *
      * The colour follows the aircraft only. The controller battery is shown because a pilot
-     * should see it, but it is the AIRCRAFT that decides whether this sortie can start, and two
+     * should see it, but it is the AIRCRAFT that decides whether this flight can start, and two
      * things driving one colour would leave the pilot unable to tell which one is low.
      */
     private fun renderLiveBattery(haveProduct: Boolean, warnPct: Float?, critPct: Float?) {

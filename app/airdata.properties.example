@@ -1,0 +1,4 @@
+# The AirData application key (ask AirData for one).
+# Copy this file to airdata.properties (same folder) and put the key after the "=".
+# airdata.properties is in .gitignore. Never commit the key.
+AIRDATA_APP_KEY=

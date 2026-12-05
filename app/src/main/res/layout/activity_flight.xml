@@ -305,7 +305,7 @@
         android:textColor="@color/tp_text_primary"
         android:textSize="14sp"
         android:textStyle="bold" />
-    <!-- The PIP PILL (design decision, made in flight): under the IR pill, only while the
+    <!-- The PIP PILL (design decision): under the IR pill, only while the
          thermal camera is on screen. From full IR a tap enters PIP; in PIP a tap goes back to
          full IR. It replaced an earlier expand / contract icon pill. Gone in RGB, and
          the column closes up. -->
@@ -352,7 +352,7 @@
         android:layout_height="42dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="Start/stop recording to the aircraft SD card" />
-    <!-- Emergency Broadcast has NO pill here, on purpose: it starts from the LIVE
+    <!-- Broadcast Override has NO pill here, on purpose: it starts from the LIVE
          pill's long-press menu, and the running notice at the top of the screen is its control
          (tap renews, touch-and-hold stops). The column keeps its six pills, two widths. -->
 
@@ -472,7 +472,7 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- Emergency Broadcast notice — PERSISTENT, not the transient fpvNotice above
+    <!-- Broadcast Override notice — PERSISTENT, not the transient fpvNotice above
          (that auto-hides after NOTICE_MS; this stays up for the whole window, so it is its own
          view, toggled by TakManager.EmergencyBroadcastListener). It is also the CONTROL while a
          broadcast runs: tap renews for 15 minutes, touch-and-hold stops.
@@ -486,7 +486,7 @@
          cannot fall through and drop a marker (the same z-order rule the warning banner follows). -->
     <TextView
         android:id="@+id/flightEmergencyBroadcastBanner"
-        android:contentDescription="Emergency Broadcast is running — tap to add 15 minutes, touch and hold to stop"
+        android:contentDescription="Broadcast Override is running — tap to add 15 minutes, touch and hold to stop"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
@@ -694,9 +694,8 @@
             android:paddingHorizontal="8dp">
 
             <!-- RTH altitude the AIRCRAFT reports, never the value Pre-Flight requested.
-                 This is a safety readout: a pilot once flew two sorties believing the RTH
-                 altitude was 50 ft while the aircraft was on a different value entirely, because the
-                 write had been rejected and nothing said so. Showing the requested number here would
+                 This is a safety readout: an RTH write can be rejected while the aircraft
+                 keeps a different value entirely, and nothing says so. Showing the requested number here would
                  reproduce exactly that failure on the flight screen.
                  Shows a dashed placeholder when the aircraft has not answered, in amber: unknown
                  must look unknown. -->

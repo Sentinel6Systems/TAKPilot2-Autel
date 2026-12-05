@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THE BOX OF THE AIRSPACE LINES on the ENTER FLIGHT card (design decision). Green lines
+     among green lines are easy to miss. A dark box with a border sets them apart from the
+     other lines of the card.
+     AirspaceCard gives the border the colour of the airspace line. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/tp_hud_capsule" />
+    <corners android:radius="8dp" />
+    <stroke android:width="2dp" android:color="@color/tp_text_secondary" />
+</shape>

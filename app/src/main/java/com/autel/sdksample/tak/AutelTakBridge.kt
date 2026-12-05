@@ -12,6 +12,8 @@ import com.autel.common.remotecontroller.RemoteControllerInfo
 import com.autel.common.flycontroller.evo.EvoFlyControllerInfo
 import com.autel.common.gimbal.evo.EvoAngleInfo
 import com.taklite.client.tak.TakManager
+import com.taklite.flightlog.FlightLog
+import com.taklite.flightlog.FlightLogSnapshot
 import kotlin.math.sqrt
 
 /**
@@ -111,6 +113,23 @@ class AutelTakBridge(
     @Volatile private var homeLon = Double.NaN
     @Volatile private var homeSet = false
 
+    // ---- Values that only the flight log reads ----
+    // Written by the listeners below, as the SDK gives them. FlightLogFeed makes the log
+    // values and holds all unit and sign corrections. Null = not received.
+    @Volatile private var logGpsLevel: Int? = null
+    @Volatile private var logVelNorth: Int? = null      // mm/s
+    @Volatile private var logVelEast: Int? = null
+    @Volatile private var logVelDown: Int? = null
+    @Volatile private var logPitch: Double? = null      // aircraft attitude, degrees
+    @Volatile private var logRoll: Double? = null
+    @Volatile private var logFlyModeName: String? = null
+    @Volatile private var logFlyModeValue: Int? = null
+    @Volatile private var logBatterySeen = false
+    @Volatile private var logBatteryCurrent: Float? = null
+    @Volatile private var logBatteryTempC: Float? = null
+    @Volatile private var logBatteryCells: IntArray? = null
+    @Volatile private var logDownFrequency: Int? = null
+
 
     // ---- Link quality ----
     //
@@ -179,6 +198,8 @@ class AutelTakBridge(
         // worked here.
         com.autel.sdksample.TestApplication.getInstance()?.let { OperatorLocation.start(it) }
         subscribe()
+        // The flight log reads this bridge's values through the holder. It subscribes to nothing.
+        FlightLog.snapshotProvider = TakBridgeHolder::flightLogSnapshot
         handler.post(tick)
         AppLog.i(TAG, "AutelTakBridge started ($droneCallsign / $droneUid, every ${intervalMs}ms)")
     }
@@ -186,16 +207,15 @@ class AutelTakBridge(
     /**
      * @param finalizeFlight false ONLY when the holder is about to start a replacement bridge
      *   in the same breath (an identity change: enroll, logout-then-reconnect). The flight
-     *   logger's session then stays open and the new bridge's telemetry continues the same
-     *   track — enrolling mid-flight no longer splits the flight into two files. Every real
-     *   teardown keeps the default: after unsubscribe() no more telemetry arrives, so a
-     *   landing would otherwise never be detected and the session would sit open until the
-     *   orphan sweep. A deliberate stop deserves a finished GPX now.
+     *   log then stays open and the new bridge's telemetry continues the same file: an
+     *   enrollment or a Log Out in flight does not split the flight into two files. Each real
+     *   teardown keeps the default: after unsubscribe() no more telemetry arrives, thus a
+     *   landing is not seen. The stop completes the file now.
      */
     fun stop(finalizeFlight: Boolean = true) {
         running = false
         handler.removeCallbacks(tick)
-        if (finalizeFlight) FlightPathLogger.endSession("bridge stopped")
+        if (finalizeFlight) FlightLog.endSession("bridge stopped")
         SensorTrace.flush()
         unsubscribe()
         // The bridge is the only consumer of the controller's position, so the receiver stops
@@ -257,13 +277,13 @@ class AutelTakBridge(
                     // the holder so it survives a bridge restart; transition-logged, rounded, so
                     // it is written once and not at 2 Hz.
                     // ⚠ LEARNED ON THE GROUND ONLY, from a 3D fix. In flight
-                    // the two altitudes drift apart: N read 12.5 m on the ground and 16.5-18.5 m
-                    // airborne, which drew every reported-height contact 5-8 m low.
+                    // the two altitudes drift apart by several metres, which would draw every
+                    // reported-height contact several metres low.
                     // An app started in the air still seeds one value, rather than none.
                     val learnGeoid = gps.fixType >= 3 &&
                         (!airborne || TakBridgeHolder.geoidSeparationM == null)
                     if (learnGeoid) geoidSeparation(hae, mslAlt)?.let { sample ->
-                        // Smoothed: the raw pair walked 10 to 16 m in one flight — see smoothGeoid.
+                        // Smoothed: the raw pair wanders by metres within one flight — see smoothGeoid.
                         val n = smoothGeoid(TakBridgeHolder.geoidSeparationM, sample)
                         TakBridgeHolder.setGeoidSeparation(n)
                         val rounded = Math.round(n).toDouble()
@@ -274,6 +294,10 @@ class AutelTakBridge(
                         }
                     }
                     satCount = gps.satellitesVisible
+                    logGpsLevel = gps.gpsLevel
+                    logVelNorth = gps.velocityNorth
+                    logVelEast = gps.velocityEast
+                    logVelDown = gps.velocityDown
                     // Accuracy fields believed mm (standard GNSS struct) — sanity-clamped.
                     // Verify units on hardware and adjust ACC_DIVISOR.
                     val h = gps.horizontalAccuracy / ACC_DIVISOR
@@ -315,11 +339,9 @@ class AutelTakBridge(
                 }
                 info.attitudeInfo?.let { att ->
                     headingDeg = CameraSlantPoint.norm360(att.yaw)
+                    logPitch = att.pitch
+                    logRoll = att.roll
                 }
-                // Flight path recording. Fed from HERE, not from pushOnce: pushOnce
-                // returns early when TAK is disconnected, and a flight with no network must
-                // still produce a track. The call is a
-                // throttle check and a post; the logger's file I/O lives on its own thread.
                 // The companion's airborne flag is written HERE, not in pushOnce:
                 // pushOnce is TAK-gated, so with the telemetry-only bridge the flag
                 // would silently freeze at false — and AutelAvoidance reads it to refuse setting
@@ -335,8 +357,13 @@ class AutelTakBridge(
                 val mode = if (linked) info.flyControllerStatus?.flyMode else null
                 val flying = AirborneRule.isFlying(mode?.name, relAlt, speedMs)
                 airborne = flying
-                FlightPathLogger.onTelemetry(
-                    lat, lon, mslAlt, relAlt, speedMs, headingDeg, batteryPct, satCount, flying)
+                // The flight log. Told from HERE, not from pushOnce: pushOnce
+                // returns early when TAK is disconnected, and a flight with no network must
+                // still leave its record. The call sets a flag; the logger reads the values
+                // through [flightLogSnapshot] on its own thread, where all file work is.
+                logFlyModeName = mode?.name
+                logFlyModeValue = mode?.value
+                FlightLog.onMotion()
                 // The raw sensor record. It records and changes nothing; it writes only
                 // while the Debug log switch is on. See SensorTrace.
                 SensorTrace.onFlyController(info, relAlt, mode?.name, flying)
@@ -373,6 +400,11 @@ class AutelTakBridge(
                 batteryPct = info.remainingPercent
                 voltage = info.voltage.toDouble()
                 batteryCapMah = info.capacity.toDouble()
+                logBatteryCurrent = info.current
+                logBatteryTempC = info.temperature
+                logBatteryCells = info.voltageCells
+                logBatterySeen = true
+                FlightLogFeed.batteryFullMah = info.fullCapacity.toInt()
             }
             override fun onFailure(error: AutelError?) {
                 AppLog.w(TAG, "battery listener error: ${error?.description}")
@@ -399,6 +431,7 @@ class AutelTakBridge(
                 rfRsrp = runCatching { sig.rsrp }.getOrNull()
                 rfMasterSnr = runCatching { sig.masterSnr }.getOrNull()
                 rfAirSnr = runCatching { sig.airSnr }.getOrNull()
+                logDownFrequency = runCatching { sig.downstreamFrequency }.getOrNull()
                 rfSeen = true
             }
             override fun onFailure(error: AutelError?) {
@@ -431,8 +464,8 @@ class AutelTakBridge(
                 // until the sign is measured. getRoll() is on this same interface.
                 liveGimbalRoll = info.roll.toDouble()
                 SensorTrace.onGimbal(info)
-                // Erratic-pitch watch (a full-range oscillation once ran 39 s before the pilot
-                // reacted). Fed here, at the single pitch ingest point —
+                // Erratic-pitch watch (a full-range oscillation can run for many seconds before
+                // anyone reacts). Fed here, at the single pitch ingest point —
                 // the monitor owns no listener. Uses the normalised value so the detector
                 // and the HUD describe the same motion. Not airborne-gated: a gimbal fault on
                 // the ground deserves the same amber line.
@@ -510,7 +543,7 @@ class AutelTakBridge(
         // reported: the last message then ages out on its own (see CotBuilder's 60 s).
         if (SystemClock.elapsedRealtime() - lastTelemetryMs > TELEMETRY_FRESH_MS) return
         // An unknown height goes out as CoT's "unknown", never as 0: 0 is the ellipsoid, and a
-        // receiver drew the aircraft about 190 m below its real height. The
+        // receiver drew the aircraft far below its real height. The
         // receiver's own sea-level height plus N stands in when only HAE is missing.
         val n = TakBridgeHolder.geoidSeparationM
         val hae = when {
@@ -583,7 +616,7 @@ class AutelTakBridge(
     private fun aglMeters(): Double = if (relAlt.isFinite() && relAlt > 0) relAlt else 0.0
 
     /** relAlt as it is, NOT clamped at 0: below the takeoff level the aircraft really is lower,
-     *  and the clamped value solves the ray from too high (75 m long in a river-valley
+     *  and the clamped value solves the ray from too high (75 m long in a valley
      *  example). Only the no-DTED flat path keeps [aglMeters]'s clamp. */
     private fun rawRelAlt(): Double = if (relAlt.isFinite()) relAlt else 0.0
 
@@ -919,6 +952,41 @@ class AutelTakBridge(
          *  against hardware, so nothing reads it yet. */
         val dspPct: Int?,
     )
+    /**
+     * The values of this bridge for one flight log row. Called on the flight log's thread:
+     * it reads volatile fields and the caches of the other owners, and makes no SDK call.
+     */
+    fun flightLogSnapshot(): FlightLogSnapshot = FlightLogFeed.snapshot(
+        FlightLogFeed.Raw(
+            lat = lat, lon = lon, relAltM = relAlt, mslAltM = mslAlt, speedMs = speedMs,
+            headingDeg = headingDeg,
+            satellites = if (lastTelemetryMs == 0L) null else satCount,
+            gpsLevel = logGpsLevel,
+            homeSet = homeSet, homeLat = homeLat, homeLon = homeLon,
+            velNorthMmS = logVelNorth, velEastMmS = logVelEast, velDownMmS = logVelDown,
+            pitchDeg = logPitch, rollDeg = logRoll,
+            gimbalPitchDeg = liveGimbalPitch, gimbalRollDeg = liveGimbalRoll,
+            gimbalYawDeg = liveGimbalYaw,
+            flyModeName = logFlyModeName, flyModeValue = logFlyModeValue,
+            airborne = airborne,
+            photoMark = AutelProductHolder.photoDoneMark,
+            recording = AutelProductHolder.isRecording,
+            batteryPct = if (logBatterySeen) batteryPct else null,
+            batteryCurrent = logBatteryCurrent,
+            batteryRemainMah = if (logBatterySeen) batteryCapMah.toFloat() else null,
+            batteryVoltage = if (logBatterySeen) voltage.toFloat() else null,
+            batteryTempC = logBatteryTempC, batteryCells = logBatteryCells,
+            rcSignalPct = rcSignalPct, dspPct = rcDspPct,
+            downstreamFrequency = logDownFrequency,
+            bottomRadar = AutelAvoidance.bottomRadarNow(),
+            warnings = FlightWarnings.activeLabels(),
+        ),
+        com.autel.sdksample.BuildConfig.VERSION_NAME,
+        runCatching { AutelProductHolder.evo2?.type?.name }.getOrNull(),
+        // The camera's raw id, a plain field read (checked in the aar).
+        runCatching { com.autel.camera.protocol.protocol20.CameraManager.instance().cameraRealType }.getOrNull(),
+    )
+
     /** Milliseconds since the last fly-controller frame, or null before the first. */
     fun telemetryAgeMs(): Long? =
         if (lastTelemetryMs == 0L) null else SystemClock.elapsedRealtime() - lastTelemetryMs
@@ -1345,10 +1413,23 @@ object TakBridgeHolder {
         }
     }
 
-    fun stop() {
-        bridge?.stop()
+    /**
+     * @param finalizeFlight false when the caller starts a different bridge immediately (Log
+     *   Out starts the telemetry-only bridge). The flight log then continues in the same file.
+     */
+    fun stop(finalizeFlight: Boolean = true) {
+        bridge?.stop(finalizeFlight)
         bridge = null
     }
+
+    /**
+     * True while a bridge runs and the aircraft is not disarmed. For the flight log upload,
+     * which does not start while the motors are on. With no bridge the flag is old data.
+     */
+    fun motorsOn(): Boolean = bridge != null && AutelTakBridge.airborne
+
+    /** The flight log's snapshot provider. Null when no bridge runs. */
+    fun flightLogSnapshot(): FlightLogSnapshot? = bridge?.flightLogSnapshot()
 
     /** Called by [AutelProductHolder] when the aircraft (re)connects — re-arm listeners. */
     fun onProductConnected() { bridge?.onProductConnected() }
